@@ -1,0 +1,6 @@
+{
+  "name": "Nana SOS",
+  "description": "Multi-platform emergency response suite featuring covert activation, rapid alerts, automated picture and audio capture, and Google Maps tracking.",
+  "requestFramePermissions": ["camera", "microphone", "geolocation"],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
