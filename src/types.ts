@@ -4,6 +4,7 @@ export interface Contact {
   phone: string;
   email: string;
   whatsApp: string;
+  group: 'Family' | 'Emergency Services' | 'Police' | 'Other';
 }
 
 export interface PredefinedMessages {
@@ -19,6 +20,7 @@ export interface PredefinedMessages {
   anxiousTripsAlert: string;
   anxiousTripsOkay: string;
   anxiousTripsSafe: string;
+  duress?: string;
 }
 
 export interface GeneralSettings {
@@ -30,6 +32,15 @@ export interface GeneralSettings {
   pictureInterval: number; // in seconds
   respondents: Contact[];
   silentSms: boolean;
+  enabledGroups: string[];
+  panicMode: boolean;
+  limitGpsOnLowBattery: boolean;
+  gpsLowBatteryInterval: number; // in seconds
+  disableRadiosOnLowBattery: boolean;
+  doubleTapStatusBarToSos?: boolean;
+  silentGpsUpdates?: boolean;
+  lockScreenTimeout?: boolean;
+  autoSendSmsDuress?: boolean;
 }
 
 export interface FileItem {
@@ -73,3 +84,15 @@ export interface LogEntry {
   type: 'info' | 'success' | 'warning' | 'alert';
   message: string;
 }
+
+export interface RecentAlert {
+  id: string;
+  timestamp: string;
+  type: string;
+  title: string;
+  outcome: string;
+  phone?: string;
+  sender?: string;
+  gps?: { lat: number; lng: number };
+}
+

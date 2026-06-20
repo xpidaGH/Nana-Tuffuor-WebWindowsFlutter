@@ -14,6 +14,7 @@ interface DeveloperConsoleProps {
   onToggleWhatsApp: () => void;
   batteryPower: number;
   onBatteryPowerChange: (level: number) => void;
+  onSimulateIdleLock: () => void;
 }
 
 export default function DeveloperConsole({
@@ -28,6 +29,7 @@ export default function DeveloperConsole({
   onToggleWhatsApp,
   batteryPower,
   onBatteryPowerChange,
+  onSimulateIdleLock,
 }: DeveloperConsoleProps) {
   const [senderPhone, setSenderPhone] = useState('+155501992');
   const [senderName, setSenderName] = useState('Nana K. Oppong');
@@ -109,6 +111,13 @@ export default function DeveloperConsole({
               <div className="flex gap-1.5 pt-1">
                 <button
                   type="button"
+                  onClick={() => onBatteryPowerChange(4)}
+                  className="bg-purple-950/40 hover:bg-purple-950/60 text-[9px] text-purple-400 font-mono py-1 px-2 rounded border border-purple-900/30 transition-all cursor-pointer active:scale-95"
+                >
+                  Set 4% (Shutdown)
+                </button>
+                <button
+                  type="button"
                   onClick={() => onBatteryPowerChange(12)}
                   className="bg-red-950/40 hover:bg-red-950/60 text-[9px] text-red-400 font-mono py-1 px-2 rounded border border-red-900/30 transition-all cursor-pointer active:scale-95"
                 >
@@ -160,6 +169,15 @@ export default function DeveloperConsole({
             >
               <Camera className="w-4 h-4" />
               <span>Simulate Facial Threat Capture (Intruder)</span>
+            </button>
+
+            <button
+              onClick={onSimulateIdleLock}
+              className="w-full bg-purple-950/45 hover:bg-purple-950/65 border border-purple-900 hover:border-purple-500/50 text-purple-400 font-bold text-[11px] p-2.5 rounded-lg flex items-center justify-center gap-1.5 transition-all shadow active:scale-95"
+              title="Instantly trigger the 5-minute inactivity lock screen timeout for testing"
+            >
+              <ShieldAlert className="w-4 h-4 text-purple-500 animate-pulse" />
+              <span>Simulate 5m Idle Timeout Lock</span>
             </button>
           </div>
 

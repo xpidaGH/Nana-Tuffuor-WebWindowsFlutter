@@ -1,6 +1,6 @@
 import { useState, useEffect, useRef } from 'react';
 import { HelpCircle, Settings, ShieldAlert, BookOpen, KeyRound, Clock, BellRing, Camera, Mic, Volume2 } from 'lucide-react';
-import { EmergencyType, Contact, GeneralSettings } from '../types';
+import { EmergencyType, Contact, GeneralSettings, RecentAlert } from '../types';
 
 interface RedAlertSubPageProps {
   type: EmergencyType; // RED_ALERT or ANXIOUS_TRIPS
@@ -15,6 +15,7 @@ interface RedAlertSubPageProps {
   addLog: (type: 'info' | 'success' | 'warning' | 'alert', message: string) => void;
   lang: string;
   t: (key: string) => string;
+  onAddRecentAlert?: (alert: Omit<RecentAlert, 'id' | 'timestamp'>) => void;
 }
 
 export default function RedAlertSubPage({
@@ -30,6 +31,7 @@ export default function RedAlertSubPage({
   addLog,
   lang,
   t,
+  onAddRecentAlert,
 }: RedAlertSubPageProps) {
   const isRedAlert = type === EmergencyType.RED_ALERT;
   const title = isRedAlert ? 'Red Alert' : 'Anxious Trips';
@@ -101,7 +103,26 @@ export default function RedAlertSubPage({
       return;
     }
     setAlertStage('ALERT_SENT');
-    const contactsList = contacts.map(c => c.phone).join(', ');
+    if (onAddRecentAlert) {
+      onAddRecentAlert({
+        type: type,
+        title: `${title} Standard Alert`,
+        outcome: 'Dispatched (Respondents Warned)',
+        phone: simNumber || '+233 24 551 2942',
+        sender: 'Self (Triggered manually)',
+        gps: gps
+      });
+    }
+    const activeGroups = globalSettings.enabledGroups || ['Family', 'Emergency Services', 'Police', 'Other'];
+    const activeContacts = contacts.filter((c) => activeGroups.includes(c.group || 'Other'));
+    const filteredOutContacts = contacts.filter((c) => !activeGroups.includes(c.group || 'Other'));
+
+    if (filteredOutContacts.length > 0) {
+      const bypassedNames = filteredOutContacts.map(c => `${c.name} (${c.group || 'Other'})`).join(', ');
+      addLog('warning', `⚠️ Group Filters Active: Bypassed warning alerts for: [${bypassedNames}] (disabled in setups).`);
+    }
+
+    const contactsList = activeContacts.map(c => c.phone).join(', ') || 'NONE (All Filtered)';
     addLog('alert', `[SMS Alert Sent] Dispatched SMS to [${contactsList}]: NanaSOS_${pw1}_${msgAlert}`);
     if (globalSettings.silentSms) {
       addLog('alert', `🥷 [Silent SMS Active] Copied SMS bypassed on hardware carrier outbox database. Native standard history log withheld!`);
@@ -117,12 +138,25 @@ export default function RedAlertSubPage({
       return;
     }
     setAlertStage('OKAY_SENT');
+    if (onAddRecentAlert) {
+      onAddRecentAlert({
+        type: type,
+        title: `${title} High Watch State`,
+        outcome: 'Standby / Check-in Acknowledged',
+        phone: simNumber || '+233 24 551 2942',
+        sender: 'Self (Triggered manually)',
+        gps: gps
+      });
+    }
     setBeepTriggered(false);
     setLastCheckTime(Date.now());
     const intervalSuffix = isRedAlert ? `${intervalVal} HOURS` : `${intervalVal} MINS`;
     const msg = `NanaSOS_${pw2}_${msgOkay}_${intervalSuffix}`.replace(/\s+/g, '_');
     
-    const contactsList = contacts.map(c => c.phone).join(', ');
+    const activeGroups = globalSettings.enabledGroups || ['Family', 'Emergency Services', 'Police', 'Other'];
+    const activeContacts = contacts.filter((c) => activeGroups.includes(c.group || 'Other'));
+    
+    const contactsList = activeContacts.map(c => c.phone).join(', ') || 'NONE (All Filtered)';
     addLog('success', `[SMS Broadcast Okay] Sent to [${contactsList}]: ${msg}`);
     if (globalSettings.silentSms) {
       addLog('alert', `🥷 [Silent SMS Active] Broadcaster withheld standard outbox sync. History is blank!`);
@@ -138,10 +172,23 @@ export default function RedAlertSubPage({
       return;
     }
     setAlertStage('SAFE_CLEARED');
+    if (onAddRecentAlert) {
+      onAddRecentAlert({
+        type: type,
+        title: `${title} Cleared`,
+        outcome: 'Completed (Safe status verified)',
+        phone: simNumber || '+233 24 551 2942',
+        sender: 'Self (Triggered manually)',
+        gps: gps
+      });
+    }
     setBeepTriggered(false);
     if (timerRef.current) clearTimeout(timerRef.current);
     
-    const contactsList = contacts.map(c => c.phone).join(', ');
+    const activeGroups = globalSettings.enabledGroups || ['Family', 'Emergency Services', 'Police', 'Other'];
+    const activeContacts = contacts.filter((c) => activeGroups.includes(c.group || 'Other'));
+
+    const contactsList = activeContacts.map(c => c.phone).join(', ') || 'NONE (All Filtered)';
     addLog('success', `[SMS Alert Cleared] Sent SAFE command to [${contactsList}]: NanaSOS_${pw3}_${msgSafe}`);
     if (globalSettings.silentSms) {
       addLog('alert', `🥷 [Silent SMS Active] Standby safe-trigger broadcast completed silently. Standard SMS historical logs bypassed!`);
@@ -160,10 +207,30 @@ export default function RedAlertSubPage({
     setIsDangerMode(true);
     addLog('alert', `🚨 DANGER PRESSED - COMMENCING IMMEDIATE FULL CRITICAL BLACKOUT TRANSMISSION PROTOCOL...`);
 
+    if (onAddRecentAlert) {
+      onAddRecentAlert({
+        type: type,
+        title: `${title} Critical Blackout (DANGER)`,
+        outcome: 'In Progress (Active live media feedback)',
+        phone: simNumber || '+233 24 551 2942',
+        sender: 'Self (Triggered manually)',
+        gps: gps
+      });
+    }
+
     const formattedGPS = `LAT:${gps.lat.toFixed(6)}_LNG:${gps.lng.toFixed(6)}`;
     const customMessage = `NanaSOS_${globalSettings.deviceId}_${formattedGPS}_BAT:${batteryPower}%_${simNumber}_${dateTime}_CRITICAL_DANGER_ALERT`.replace(/\s+/g, '_');
 
-    contacts.forEach((c) => {
+    const activeGroups = globalSettings.enabledGroups || ['Family', 'Emergency Services', 'Police', 'Other'];
+    const activeContacts = contacts.filter((c) => activeGroups.includes(c.group || 'Other'));
+    const filteredOutContacts = contacts.filter((c) => !activeGroups.includes(c.group || 'Other'));
+
+    if (filteredOutContacts.length > 0) {
+      const bypassedNames = filteredOutContacts.map(c => `${c.name} (${c.group || 'Other'})`).join(', ');
+      addLog('warning', `⚠️ Group Filters Active: Bypassed blackout alert dispatches for: [${bypassedNames}] (disabled in setups).`);
+    }
+
+    activeContacts.forEach((c) => {
       addLog('success', `Dispatched un-delayable payload to contact: [Email: ${c.email}] [WhatsApp: ${c.whatsApp}] [Phone: ${c.phone}] Title: "NanaSOS"`);
       if (globalSettings.silentSms) {
         addLog('alert', `🥷 [Silent SMS Active] Covert transmission executed. Copied standard message app history: BYPASSED`);

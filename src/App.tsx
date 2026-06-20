@@ -5,7 +5,7 @@ import {
   HelpCircle, VolumeX, RefreshCw, XCircle, Users, Check, ExternalLink, ShieldCheck, Camera, HelpCircle as HelpIcon
 } from 'lucide-react';
 import {
-  Contact, PredefinedMessages, GeneralSettings, FileItem, DeviceMode, ScreenType, EmergencyType, LogEntry
+  Contact, PredefinedMessages, GeneralSettings, FileItem, DeviceMode, ScreenType, EmergencyType, LogEntry, RecentAlert
 } from './types';
 import { i18nTranslations, languagesList } from './data/i18n';
 import MapContainer from './components/MapContainer';
@@ -55,9 +55,9 @@ export default function App() {
 
   // Predefined contact list (pre-seeded to allow instant testing)
   const [contacts, setContacts] = useState<Contact[]>([
-    { id: '1', name: 'Nana K. Oppong', phone: '+233244112233', email: 'oppong@grandrespond.org', whatsApp: '+233244111222' },
-    { id: '2', name: 'Dr. Evelyn Mensah', phone: '+233204998877', email: 'mensah.evelyn@healthrescue.com', whatsApp: '+233204998877' },
-    { id: '3', name: 'Inspector Arthur', phone: '+233271100223', email: 'arthur.crimesec@police.gov', whatsApp: '+233271100223' },
+    { id: '1', name: 'Nana K. Oppong', phone: '+233244112233', email: 'oppong@grandrespond.org', whatsApp: '+233244111222', group: 'Family' },
+    { id: '2', name: 'Dr. Evelyn Mensah', phone: '+233204998877', email: 'mensah.evelyn@healthrescue.com', whatsApp: '+233204998877', group: 'Emergency Services' },
+    { id: '3', name: 'Inspector Arthur', phone: '+233271100223', email: 'arthur.crimesec@police.gov', whatsApp: '+233271100223', group: 'Police' },
   ]);
 
   // General app-wide responsive settings
@@ -77,12 +77,22 @@ export default function App() {
       anxiousTripsAlert: 'ANXIOUS TRIP TRIGGERED. RESPONDENTS EN ROUTE.',
       anxiousTripsOkay: 'TRIP SAFE REPORT SECURED.',
       anxiousTripsSafe: 'TRIP DESTINATION GAINED SAFELY.',
+      duress: 'DURESS LOCK/UNLOCK TRANSITION RECORDED. SILENT AUTOMATED SOS ACTIVE.',
     },
     userEmail: 'tuffuornana@gmail.com',
     userWhatsApp: '+233 24 412 8901',
     pictureInterval: 6, // 6 seconds
     respondents: [],
     silentSms: false,
+    enabledGroups: ['Family', 'Emergency Services', 'Police', 'Other'],
+    panicMode: false,
+    limitGpsOnLowBattery: true,
+    gpsLowBatteryInterval: 30, // Default 30s instead of normal high-frequency
+    disableRadiosOnLowBattery: true,
+    doubleTapStatusBarToSos: false,
+    silentGpsUpdates: false,
+    lockScreenTimeout: true,
+    autoSendSmsDuress: false,
   });
 
   // Sync settings respondents list with state contacts list
@@ -109,6 +119,121 @@ export default function App() {
 
   const [sosSenders, setSosSenders] = useState<Array<{ phone: string; name: string; deviceId: string; lastMessage: string; gps: { lat: number; lng: number } }>>([]);
 
+  // Live Location Sharing globally available states
+  const [liveShareUrl, setLiveShareUrl] = useState<string | null>(null);
+  const [shareTimeLeft, setShareTimeLeft] = useState<number>(0);
+  const [hasAutoSharedOnLowBattery, setHasAutoSharedOnLowBattery] = useState(false);
+  const [hasNotifiedShutdown, setHasNotifiedShutdown] = useState(false);
+  const [isVibrating, setIsVibrating] = useState(false);
+  const [isIdleLocked, setIsIdleLocked] = useState(false);
+
+  useEffect(() => {
+    if (shareTimeLeft <= 0) return;
+    const interval = setInterval(() => {
+      setShareTimeLeft((prev) => {
+        if (prev <= 1) {
+          clearInterval(interval);
+          setLiveShareUrl(null);
+          addLog('warning', '⏳ Dynamic GPS sharing trace token has expired.');
+          return 0;
+        }
+        return prev - 1;
+      });
+    }, 1000);
+    return () => clearInterval(interval);
+  }, [shareTimeLeft]);
+
+  const handleGenerateLiveShare = () => {
+    if (liveShareUrl) return liveShareUrl;
+    const uniqueId = Math.random().toString(36).substring(2, 10);
+    const mockUrl = `https://nanasos.live/track/${settings.deviceId || 'NSOS'}/${uniqueId}?lat=${gps.lat.toFixed(6)}&lng=${gps.lng.toFixed(6)}`;
+    setLiveShareUrl(mockUrl);
+    setShareTimeLeft(3600); // 1 hour validity
+    addLog('success', `🔗 [Live Link Engine] Generated secure, high-precision public locator trace card token.`);
+    return mockUrl;
+  };
+
+  // Historical SOS alert timeline entries state with persistence
+  const [recentAlerts, setRecentAlerts] = useState<RecentAlert[]>(() => {
+    try {
+      const saved = localStorage.getItem('nanasos_recent_alerts');
+      if (saved) return JSON.parse(saved);
+    } catch (e) {}
+    return [
+      {
+        id: 'hist-1',
+        timestamp: new Date(Date.now() - 3600000 * 4).toLocaleString(),
+        type: 'MEDICAL',
+        title: 'Medical Distress Alert',
+        outcome: 'Completed (Ambulance Arrived)',
+        phone: '+233 24 551 2942',
+        sender: 'Self (Triggered manually)',
+        gps: { lat: 5.6042, lng: -0.1872 }
+      },
+      {
+        id: 'hist-2',
+        timestamp: new Date(Date.now() - 3600000 * 24).toLocaleString(),
+        type: 'INTRUDER',
+        title: 'Intruder Threat Detected',
+        outcome: 'Suppressed / Danger Passed',
+        phone: '+233 24 412 8901',
+        sender: 'AI Camera Vision Trigger',
+        gps: { lat: 5.6052, lng: -0.1895 }
+      },
+      {
+        id: 'hist-3',
+        timestamp: new Date(Date.now() - 3600000 * 48).toLocaleString(),
+        type: 'ASSAULT',
+        title: 'Silent Volume Hardware Override',
+        outcome: 'Dispatched (Respondents Alerted)',
+        phone: '+233 20 882 1109',
+        sender: 'External Covert Trigger',
+        gps: { lat: 5.6011, lng: -0.1840 }
+      }
+    ];
+  });
+
+  useEffect(() => {
+    localStorage.setItem('nanasos_recent_alerts', JSON.stringify(recentAlerts));
+  }, [recentAlerts]);
+
+  const addRecentAlert = (alert: Omit<RecentAlert, 'id' | 'timestamp'>) => {
+    const newAlert: RecentAlert = {
+      ...alert,
+      id: 'alert-' + Date.now() + '-' + Math.floor(Math.random() * 1000),
+      timestamp: new Date().toLocaleString()
+    };
+    setRecentAlerts(prev => [newAlert, ...prev]);
+  };
+
+  const triggerDuressSms = (action: 'LOCK' | 'UNLOCK') => {
+    if (!settings.autoSendSmsDuress) return;
+
+    addLog('alert', `⚠️ [Duress Security Trigger] Device screen was ${action === 'LOCK' ? 'LOCKED' : 'UNLOCKED'} under duress! Dispatching covert silent SOS...`);
+
+    const formattedGPS = `LAT:${gps.lat.toFixed(6)}_LNG:${gps.lng.toFixed(6)}`;
+    const baseMsg = settings.predefinedMessages.duress || 'DURESS LOCK/UNLOCK TRANSITION RECORDED. SILENT AUTOMATED SOS ACTIVE.';
+    const customMessage = `NanaSOS_${settings.deviceId || 'NSOS'}_${formattedGPS}_BAT:${batteryPower}%_${action}_${baseMsg}`.replace(/\s+/g, '_');
+
+    contacts.forEach(contact => {
+      addLog('success', `📡 [Auto-Send Duress SMS] Sent emergency dispatch to ${contact.name} (${contact.phone}): "${customMessage}"`);
+    });
+
+    addRecentAlert({
+      type: 'DURESS_TRIGGER',
+      title: `Duress Screen ${action === 'LOCK' ? 'Lock' : 'Unlock'}`,
+      outcome: `Completed (Duress telegram dispatched to ${contacts.length} contacts)`,
+      sender: 'Duress Safety Guard',
+      gps: { lat: gps.lat, lng: gps.lng }
+    });
+  };
+
+  const handleClearHistory = () => {
+    setRecentAlerts([]);
+    localStorage.removeItem('nanasos_recent_alerts');
+    addLog('info', 'Historical SOS timeline log completely purged.');
+  };
+
   // Time stamp timer
   const [timeStr, setTimeStr] = useState('');
   useEffect(() => {
@@ -120,7 +245,7 @@ export default function App() {
     return () => clearInterval(timer);
   }, []);
 
-  // Browser Battery & geolocation triggers
+  // Browser Battery initialization listener
   useEffect(() => {
     if (typeof navigator !== 'undefined') {
       // Get device bat if supported
@@ -130,19 +255,56 @@ export default function App() {
           setBatteryPower(Math.round(bat.level * 100));
         });
       });
-
-      // Get precise geo if allowed
-      navigator.geolocation?.getCurrentPosition(
-        (pos) => {
-          setGps({ lat: pos.coords.latitude, lng: pos.coords.longitude });
-          addLog('info', `Fetched high precision frame GPS coordinates: ${pos.coords.latitude.toFixed(5)}, ${pos.coords.longitude.toFixed(5)}`);
-        },
-        () => {
-          addLog('warning', 'High-precision coordinate read denied. Reverting to Accra default coordinates.');
-        }
-      );
     }
   }, []);
+
+  // Reactive Dynamic GPS locator and tracker (with battery frequency throttling < 20%)
+  useEffect(() => {
+    const isLowBattery = batteryPower < 20;
+    const isLimitActive = isLowBattery && settings.limitGpsOnLowBattery;
+    const activeIntervalSec = isLimitActive ? settings.gpsLowBatteryInterval : 10;
+
+    if (!settings.silentGpsUpdates) {
+      addLog('info', `[GPS Configuration] Frequency: ${activeIntervalSec}s${isLimitActive ? ' ⚠️ (LOW BATTERY ECO-SAVER ENFORCED)' : ' (STANDARD MONITOR)'}`);
+    }
+
+    const updatePosition = () => {
+      if (typeof navigator !== 'undefined' && navigator.geolocation) {
+        navigator.geolocation.getCurrentPosition(
+          (pos) => {
+            // Keep actual browser-level hardware coordinates, optionally updated with standard minor simulation jitter
+            const jitterLat = (Math.random() - 0.5) * 0.0001;
+            const jitterLng = (Math.random() - 0.5) * 0.0001;
+            setGps({
+              lat: pos.coords.latitude + jitterLat,
+              lng: pos.coords.longitude + jitterLng,
+            });
+            if (!settings.silentGpsUpdates) {
+              addLog('info', `📡 [GPS Locate] Coords refreshed: ${(pos.coords.latitude + jitterLat).toFixed(5)}, ${(pos.coords.longitude + jitterLng).toFixed(5)}`);
+            }
+          },
+          () => {
+            // Revert or update custom simulator fallback coordinates
+            setGps((prev) => {
+              const jitterLat = (Math.random() - 0.5) * 0.00015;
+              const jitterLng = (Math.random() - 0.5) * 0.00015;
+              const nextLat = prev.lat + jitterLat;
+              const nextLng = prev.lng + jitterLng;
+              if (!settings.silentGpsUpdates) {
+                addLog('info', `📡 [GPS Locate Simulation] Coords auto-tick: ${nextLat.toFixed(5)}, ${nextLng.toFixed(5)}`);
+              }
+              return { lat: nextLat, lng: nextLng };
+            });
+          }
+        );
+      }
+    };
+
+    updatePosition(); // Initial run on change or trigger
+
+    const gpsPollId = setInterval(updatePosition, activeIntervalSec * 1000);
+    return () => clearInterval(gpsPollId);
+  }, [batteryPower, settings.limitGpsOnLowBattery, settings.gpsLowBatteryInterval, settings.silentGpsUpdates]);
 
   // Interactive Translation dictionaries
   const t = (key: string) => {
@@ -283,7 +445,69 @@ export default function App() {
     return () => clearTimeout(pocketTimer);
   }, [pocketCountdown]);
 
-  // Low battery observer trigger < 15%
+  // Panic Mode background transmission loop & Haptic heartbeat confirmation
+  useEffect(() => {
+    if (!settings.panicMode) {
+      setIsVibrating(false);
+      return;
+    }
+
+    // Send initial notification
+    const activeGroups = settings.enabledGroups || ['Family', 'Emergency Services', 'Police', 'Other'];
+    const activeContacts = contacts.filter((c) => activeGroups.includes(c.group || 'Other'));
+
+    addLog('alert', `🥷 [Panic Mode Engaged] Mock screen dimmed to 0 & Touch inputs inside the simulator locked.`);
+    addLog('info', `[Telemetry Service] Commencing background telemetry transmission loop. Signal repeats every 8s.`);
+
+    const transmit = () => {
+      const formattedGPS = `LAT:${gps.lat.toFixed(6)}_LNG:${gps.lng.toFixed(6)}`;
+      const payload = `PANIC_SOS_${settings.deviceId || 'NSOS'}_${formattedGPS}_BAT:${batteryPower}%_ALT_TELEMETRY`;
+
+      addLog('info', `📡 [Panic Telemetry] Sending background coordinates and metrics: GP:${formattedGPS} BAT:${batteryPower}%`);
+
+      if (activeContacts.length === 0) {
+        addLog('warning', `⚠️ [Panic Telemetry Alert] No active recipient groups enabled. Backing up data packet in raw hardware queue.`);
+      } else {
+        activeContacts.forEach((c) => {
+          addLog('success', `📡 [Panic Telemetry Sent] Delivered packet to [${c.name} (${c.group || 'Other'})] via secure background socket.`);
+        });
+      }
+    };
+
+    transmit();
+
+    const intervalId = setInterval(transmit, 8000);
+
+    // Setup recurring haptic feedback simulation at short intervals (every 4 seconds)
+    const triggerHaptics = () => {
+      // Physically vibrate the browser context if API is accessible
+      if (typeof navigator !== 'undefined' && navigator.vibrate) {
+        navigator.vibrate([120, 80, 120]);
+      }
+      
+      addLog('info', `📳 [Haptic Engine] Recurring tactical heartbeat vibration dispatched (120ms double pulse). Secure silent SOS broadcast is validated and online.`);
+      
+      // Trigger temporary visual status vibrations inside the simulator mockup
+      setIsVibrating(true);
+      setTimeout(() => {
+        setIsVibrating(false);
+      }, 350);
+    };
+
+    // Trigger initial haptic confirmation 2 seconds in, then repeat every 4 seconds
+    const firstHapticTimeout = setTimeout(triggerHaptics, 2000);
+    const hapticIntervalId = setInterval(triggerHaptics, 4000);
+
+    return () => {
+      clearInterval(intervalId);
+      clearTimeout(firstHapticTimeout);
+      clearInterval(hapticIntervalId);
+      setIsVibrating(false);
+      addLog('success', `🔓 [Panic Mode Deactivated] Screen restored, touch inputs unlocked. Telemetry loop terminated.`);
+    };
+  }, [settings.panicMode, gps, batteryPower, contacts, settings.enabledGroups, settings.deviceId]);
+
+  // Low battery observer trigger < 15% (and < 10% for live location share, and < 5% for graceful shutdown)
   useEffect(() => {
     if (batteryPower < 15) {
       if (!hasNotifiedLowBattery) {
@@ -294,6 +518,14 @@ export default function App() {
         // Send a simulated automatic transmission to each contact
         contacts.forEach(contact => {
           addLog('success', `[Autosend SMS] Transmitted auto coordinates to ${contact.name} (${contact.phone}): "NanaSOS_LOW_BATTERY_ALERT_AT_${gps.lat.toFixed(4)}_${gps.lng.toFixed(4)}_POWER:${batteryPower}%"`);
+        });
+
+        addRecentAlert({
+          type: 'LOW_BATTERY',
+          title: 'Auto Low Battery Dispatch',
+          outcome: 'Completed (Contact notifications broadcasted)',
+          sender: 'Automated Battery Guard',
+          gps: { lat: gps.lat, lng: gps.lng }
         });
 
         // Trigger visual state in the phone as a general emergency page override
@@ -308,10 +540,100 @@ export default function App() {
         addLog('info', `[Low Battery Service] Power level restored to ${batteryPower}%. Safe standby operational.`);
       }
     }
-  }, [batteryPower, contacts, gps, hasNotifiedLowBattery, settings]);
+
+    if (batteryPower < 10) {
+      if (!hasAutoSharedOnLowBattery) {
+        setHasAutoSharedOnLowBattery(true);
+        const trackingLink = handleGenerateLiveShare();
+        addLog('alert', `🔋 CRITICAL BATTERY ALARM (<10%): Initiating automatic "Share Live Location" tracking link generation.`);
+        addLog('success', `🔗 [Live Link Engine] Live GPS Tracker URL created dynamically: ${trackingLink}`);
+        
+        addRecentAlert({
+          type: 'CRITICAL_BATTERY_SHARE',
+          title: 'Critical Battery Live Location Share',
+          outcome: `Generated Tracking Link: ${trackingLink}`,
+          sender: 'Automated Battery Guard',
+          gps: { lat: gps.lat, lng: gps.lng }
+        });
+      }
+    } else {
+      if (hasAutoSharedOnLowBattery) {
+        setHasAutoSharedOnLowBattery(false);
+      }
+    }
+
+    if (batteryPower < 5) {
+      if (!hasNotifiedShutdown) {
+        setHasNotifiedShutdown(true);
+        addLog('alert', `🔌 EMERGENCY SHUTDOWN WATCHDOG: Battery level critical at ${batteryPower}%!`);
+        addLog('warning', `📡 [System dying] Broadcasting final coordinates packet and farewell warning message to guardians...`);
+        
+        // Send simulated graceful shutdown farewell SMS package to contacts
+        contacts.forEach(contact => {
+          addLog('success', `[Farewell Broadcast SMS] Sent dying location telemetry to ${contact.name} (${contact.phone}): "NanaSOS_SYSTEM_DYING_LAST_KNOWN_LOCATION_AT_${gps.lat.toFixed(4)}_${gps.lng.toFixed(4)}_POWER:${batteryPower}%"`);
+        });
+
+        addRecentAlert({
+          type: 'SYSTEM_SHUTDOWN',
+          title: 'System Dying Broadcast',
+          outcome: 'Completed (Farewell packet sent. Access suspended.)',
+          sender: 'Emergency Shutdown Guard',
+          gps: { lat: gps.lat, lng: gps.lng }
+        });
+      }
+    } else {
+      if (hasNotifiedShutdown) {
+        setHasNotifiedShutdown(false);
+        addLog('success', `🔌 [Shutdown Guard] Power source attached or restored to ${batteryPower}%. Safe systems rebooted successfully.`);
+      }
+    }
+  }, [batteryPower, contacts, gps, hasNotifiedLowBattery, hasAutoSharedOnLowBattery, hasNotifiedShutdown, settings]);
+
+  // Lock Screen Inactivity Timeout Observer
+  useEffect(() => {
+    if (!settings.lockScreenTimeout || isIdleLocked) return;
+
+    let timeoutId: any;
+
+    const resetTimer = () => {
+      if (timeoutId) clearTimeout(timeoutId);
+      
+      // Lock only activates if the user is on the main HOME dashboard
+      if (currentScreen === ScreenType.HOME) {
+        timeoutId = setTimeout(() => {
+          setIsIdleLocked(true);
+          addLog('warning', '💤 [Privacy Guard] App has been idle on the main dashboard for over 5 minutes. Autolock engaged to secure records.');
+          triggerDuressSms('LOCK');
+        }, 300000); // 5 minutes in ms
+      }
+    };
+
+    // Listen to standard user interaction events
+    const events = ['mousedown', 'mousemove', 'keypress', 'scroll', 'touchstart', 'click'];
+    const handleEvent = () => resetTimer();
+
+    events.forEach(name => {
+      window.addEventListener(name, handleEvent, { passive: true });
+    });
+
+    resetTimer();
+
+    return () => {
+      if (timeoutId) clearTimeout(timeoutId);
+      events.forEach(name => {
+        window.removeEventListener(name, handleEvent);
+      });
+    };
+  }, [currentScreen, settings.lockScreenTimeout, isIdleLocked]);
 
   // WiFi & Bluetooth Programmatic Radio Scanning Simulator
   const simulateRadioScanAndAlert = (emergencyType: EmergencyType) => {
+    if (batteryPower < 20 && settings.disableRadiosOnLowBattery) {
+      addLog('warning', `⚠️ [Battery Saver Active] Low battery (< 20%). Non-essential background WiFi and Bluetooth scans are disabled to maximize remaining runtime.`);
+      addLog('info', `[Radio Link] Programmatic adapters kept offline. Local diagnostics transmission compiled without MAC references.`);
+      return;
+    }
+
     addLog('info', `[Radio Link] Enabling WiFi and Bluetooth radio adapters programmatically...`);
     addLog('warning', `[Wlan Scanner] Scanning nearby frequencies...`);
     
@@ -383,19 +705,31 @@ export default function App() {
     setFolders((prev) => [...prev, newFolder]);
     
     // Add sender info
+    const senderName = senderPhone === '+155502441' ? 'Dr Evelyn Arthur (External)' : 'Incoming Emergency';
+    const finalGps = { lat: gps.lat + (Math.random() - 0.5) * 0.05, lng: gps.lng + (Math.random() - 0.5) * 0.05 };
+
     const isAlreadyPresent = sosSenders.some(s => s.phone === senderPhone);
     if (!isAlreadyPresent) {
       setSosSenders((prev) => [
         {
-          name: senderPhone === '+155502441' ? 'Dr Evelyn Arthur (External)' : 'Incoming Emergency',
+          name: senderName,
           phone: senderPhone,
           deviceId: 'DEV-' + Math.floor(100 + Math.random() * 900),
           lastMessage: payload,
-          gps: { lat: gps.lat + (Math.random() - 0.5) * 0.05, lng: gps.lng + (Math.random() - 0.5) * 0.05 }
+          gps: finalGps
         },
         ...prev
       ]);
     }
+
+    addRecentAlert({
+      type: 'INCOMING_SOS',
+      title: `Simulated Alert: ${senderName}`,
+      outcome: 'Completed (Local storage node initialized)',
+      phone: senderPhone,
+      sender: 'System Telemetry Link',
+      gps: finalGps
+    });
 
     addLog('success', `Created save node: "${folderName}" inside ${targetDrive}. All streaming frames unbatched successfully.`);
     
@@ -719,12 +1053,36 @@ export default function App() {
                   </div>
                 )}
 
+                {/* Simulator Panic Mode Alert Box */}
+                {settings.panicMode && (
+                  <div className="w-full bg-red-950/90 border border-red-500/80 rounded-xl p-3 mb-4 text-center animate-pulse shadow-lg md:max-w-[420px]">
+                    <div className="text-red-400 text-xs font-black uppercase tracking-wider mb-1 flex items-center justify-center gap-1.5">
+                      <span className="w-2 h-2 rounded-full bg-red-500 animate-ping inline-block" />
+                      🚨 Simulator Panic Mode is Active
+                    </div>
+                    <p className="text-[10px] text-slate-300 mb-2.5 leading-relaxed font-semibold">
+                      The interactive device screen is dimmed to 0 (all black) and touch events inside the mobile mockup chassis are locked.<br/>
+                      Background security telemetry beacons are actively repeating in the console log below.
+                    </p>
+                    <div className="flex justify-center gap-3">
+                      <button
+                        onClick={() => {
+                          setSettings(prev => ({ ...prev, panicMode: false }));
+                        }}
+                        className="bg-red-700 hover:bg-red-650 text-white font-black px-4 py-1.5 rounded-lg text-xs uppercase cursor-pointer transition-all active:scale-95 border-b-2 border-red-900"
+                      >
+                        🔓 Disable Panic Mode (Restore Touch & Screen)
+                      </button>
+                    </div>
+                  </div>
+                )}
+
                 {/* Actual Interactive Smartphone Device Chassis casing */}
-                <div className={`relative border border-slate-800 overflow-hidden bg-slate-950 w-full rounded-[40px] shadow-2xl select-none ${
+                <div className={`relative border border-slate-800 overflow-hidden bg-slate-950 w-full rounded-[40px] shadow-2xl select-none transition-all duration-75 ${
                   deviceMode === DeviceMode.WINDOWS
                     ? 'aspect-[13/9] max-w-4xl border-[16px] border-slate-800 rounded-[24px]'
                     : 'max-w-[420px] aspect-[9/19] border-[14px] border-slate-875 rounded-[46px]'
-                }`}>
+                } ${isVibrating ? 'translate-x-[1px] translate-y-[1.5px] rotate-[0.15deg] shadow-red-950/20 shadow-2xl scale-[1.002]' : 'translate-x-0 translate-y-0 rotate-0'}`}>
                   
                   {/* Smartphone Front Speaker Ear Piece and Camera notch */}
                   {deviceMode !== DeviceMode.WINDOWS && (
@@ -794,7 +1152,125 @@ export default function App() {
                   )}
 
               {/* The Phone Glass Screen Panel View */}
-              <div className="h-full w-full bg-slate-900 text-slate-100 flex flex-col pt-5">
+              <div 
+                className={`h-full w-full bg-slate-900 text-slate-100 flex flex-col pt-5 relative transition-all duration-500 ${
+                  settings.panicMode ? 'pointer-events-none' : ''
+                }`}
+              >
+                {(batteryPower < 5 || isIdleLocked) && (
+                  <div className="absolute inset-0 bg-slate-950 z-[99999] flex flex-col items-center justify-center p-6 text-center select-none pointer-events-auto cursor-default animate-[fadeIn_0.25s_ease-out]">
+                    <div className="w-16 h-16 bg-red-950/40 border-2 border-red-500/35 rounded-full flex items-center justify-center animate-pulse mb-4 text-red-500">
+                      {batteryPower < 5 ? (
+                        <Battery className="w-8 h-8 text-red-500 animate-bounce" />
+                      ) : (
+                        <ShieldAlert className="w-8 h-8 text-amber-500 animate-[pulse_2s_infinite]" />
+                      )}
+                    </div>
+                    <div className="space-y-4 max-w-xs">
+                      <h2 className="text-sm font-black uppercase text-red-500 tracking-wider">
+                        {batteryPower < 5 ? "CRITICAL POWER SHUTDOWN" : "EMERGENCY IDLE LOCK"}
+                      </h2>
+                      <p className="text-[10px] text-slate-300 leading-relaxed font-sans">
+                        {batteryPower < 5 ? (
+                          <>Battery level is critically low at <span className="font-extrabold text-red-400 font-mono">{batteryPower}%</span>. Systems are locked down to protect your security.</>
+                        ) : (
+                          <>App has been idle on the main dashboard for over <span className="font-extrabold text-amber-400 font-mono">5 minutes</span>. Private security protocols are locked down.</>
+                        )}
+                      </p>
+                      <div className="bg-red-950/20 border border-red-500/20 p-2.5 rounded-xl text-[9px] font-mono text-red-400 leading-normal">
+                        🚨 EMERGENCY SYSTEM LOCK ENGAGED
+                        <div className="mt-1 font-bold">
+                          {batteryPower < 5 
+                            ? '"System Dying" location broadcast was triggered automatically to all contacts.' 
+                            : 'To protect your privacy, screen touch interaction has been locked.'}
+                        </div>
+                      </div>
+                      <div className="text-[8px] font-mono text-zinc-500 border border-slate-900 bg-slate-900/65 px-2 py-1.5 rounded leading-normal">
+                        Last Transmitted GPS:<br/>
+                        <span className="text-zinc-400">{gps.lat.toFixed(6)}°N, {gps.lng.toFixed(6)}°W</span>
+                      </div>
+                      
+                      {batteryPower < 5 ? (
+                        <div className="text-[9px] text-zinc-400 pt-3 flex flex-col items-center gap-1">
+                          <span className="w-1.5 h-1.5 rounded-full bg-red-505 animate-ping mb-1" />
+                          <span>Please insert charger to restore operations.</span>
+                          <span className="text-[7.5px] text-zinc-550 font-mono italic mt-1 leading-snug">(Increase battery above 5% on the console to simulate charging &amp; resume)</span>
+                        </div>
+                      ) : (
+                        <div className="pt-3 flex flex-col items-center gap-2">
+                          <button
+                            onClick={() => {
+                              setIsIdleLocked(false);
+                              addLog('success', '🔓 [Idle Lock] Authenticated and restored dashboard view safely.');
+                              triggerDuressSms('UNLOCK');
+                            }}
+                            className="bg-emerald-700 hover:bg-emerald-600 border-b-4 border-emerald-900 text-white font-extrabold text-[10px] px-5 py-2.5 rounded-xl shadow-lg uppercase tracking-wide transition-all active:scale-95 cursor-pointer"
+                          >
+                            Authenticate &amp; Unlock
+                          </button>
+                          <span className="text-[7.5px] text-zinc-500 font-mono">Tap button to safely resume your session</span>
+                        </div>
+                      )}
+                    </div>
+                  </div>
+                )}
+                {/* Simulated Top Device Status Bar supporting Double-Tap Quick-Launch */}
+                <div 
+                  onDoubleClick={() => {
+                    if (settings.doubleTapStatusBarToSos) {
+                      addLog('alert', '⚡ [Quick-Launch Match] Double-tapped status bar! Dynamic automated SOS trigger invoked.');
+                      setSelectedEmergency(EmergencyType.GENERAL);
+                      setCurrentScreen(ScreenType.EMERGENCY_SUB);
+                    } else {
+                      addLog('info', '💡 Double-tapped status bar. (Quick-Launch double-tap is registered but bypassed because matching feature is OFF in Settings).');
+                    }
+                  }}
+                  className="absolute top-0 left-0 right-0 h-5 px-4 flex items-center justify-between text-[8px] font-mono font-black text-slate-400 bg-slate-950 border-b border-slate-900/60 z-40 cursor-pointer select-none hover:bg-slate-900/40 transition-colors"
+                  title={settings.doubleTapStatusBarToSos ? "Double-tap to instantly trigger General SOS!" : "Device Status Bar"}
+                >
+                  {/* Left Side: MTN-GH / Network / Time */}
+                  <div className="flex items-center gap-1">
+                    <span className="text-emerald-500 text-[6px]">●</span>
+                    <span>MTN-GH</span>
+                    <span className="text-slate-800 font-bold">|</span>
+                    <span>{new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}</span>
+                  </div>
+
+                  {/* Center: Subtle Notification/Hint if enabled */}
+                  {settings.doubleTapStatusBarToSos && (
+                    <span className="text-[7.5px] text-amber-500 tracking-wider animate-[pulse_1.5s_infinite] uppercase font-bold">
+                      ⚡ Quick-SOS Active
+                    </span>
+                  )}
+
+                  {/* Right Side: Radio Icons and Battery */}
+                  <div className="flex items-center gap-1.5">
+                    <Wifi className="w-2.5 h-2.5 text-slate-500" />
+                    <Bluetooth className="w-2.5 h-2.5 text-slate-550" />
+                    <span className={`flex items-center gap-0.5 ${batteryPower < 15 ? 'text-red-500' : 'text-slate-400'}`}>
+                      <Battery className={`w-2.5 h-2.5 ${batteryPower < 15 ? 'text-red-500' : 'text-emerald-500'}`} />
+                      <span>{batteryPower}%</span>
+                    </span>
+                  </div>
+                </div>
+                {/* Panic Mode Complete Blackout Overlay (dims brightness to 0 and blocks clicks) */}
+                {settings.panicMode && (
+                  <div className="absolute inset-0 bg-black z-[99999] flex flex-col items-center justify-center text-center p-6 select-none pointer-events-auto cursor-default overflow-hidden">
+                    {/* Completely black screen to simulate 0 brightness. Covert bypass enabled via double click. */}
+                    <div 
+                      className="absolute inset-0"
+                      onDoubleClick={() => {
+                        setSettings(prev => ({ ...prev, panicMode: false }));
+                      }}
+                      title="Stealth double-click to bypass"
+                    />
+                    
+                    {/* Covert haptic vibration heartbeat visualization pulse */}
+                    {isVibrating && (
+                      <div className="absolute w-20 h-20 rounded-full border border-red-950/40 bg-red-950/20 animate-[ping_0.35s_ease-out] pointer-events-none" />
+                    )}
+                  </div>
+                )}
                 
                 {/* Language Selector Header Block on Device Screen */}
                 <div className="bg-slate-950 px-4 py-1.5 flex items-center justify-between border-b border-slate-850">
@@ -1150,6 +1626,213 @@ export default function App() {
                           />
                         </div>
 
+                        {/* Panic Mode (Blackout) Toggle */}
+                        <div className="bg-slate-950 p-3 rounded-xl border border-rose-950 flex justify-between items-center bg-zinc-950">
+                          <div className="flex flex-col">
+                            <span className="text-[10px] font-black uppercase text-red-500 tracking-wider">⚠️ Panic Mode (Blackout)</span>
+                            <span className="text-[8px] text-zinc-450 leading-tight mt-0.5">Dims smartphone screen to 0 (completely black overlay) and blocks all touch interaction inside while continuing to transmit background SOS telemetry.</span>
+                          </div>
+                          <input
+                            type="checkbox"
+                            checked={settings.panicMode}
+                            onChange={(e) => {
+                              const checked = e.target.checked;
+                              setSettings({ ...settings, panicMode: checked });
+                              if (checked) {
+                                addLog('alert', `🚨 PANIC MODE ENGAGED: Device simulation screen dimmed to 0 & interactive clicks locked. Background SOS telemetry transmissions are active.`);
+                              } else {
+                                addLog('success', `🔓 PANIC MODE DISARMED: Device screen returned to normal operation.`);
+                              }
+                            }}
+                            className="w-4 h-4 accent-red-650 cursor-pointer"
+                          />
+                        </div>
+
+                        {/* Quick-Launch Toggle Switch */}
+                        <div className="bg-slate-950 p-3 rounded-xl border border-amber-950 flex justify-between items-center bg-amber-950/10">
+                          <div className="flex flex-col pr-2">
+                            <span className="text-[10px] font-black uppercase text-amber-500">⚡ Status Bar Quick-Launch</span>
+                            <span className="text-[8px] text-zinc-450 leading-tight mt-0.5 font-sans">Enable a double-tap on the top device status bar to instantly trigger a General SOS event from any screen without entering the dashboard.</span>
+                          </div>
+                          <input
+                            type="checkbox"
+                            checked={settings.doubleTapStatusBarToSos}
+                            onChange={(e) => {
+                              const checked = e.target.checked;
+                              setSettings({ ...settings, doubleTapStatusBarToSos: checked });
+                              addLog('info', `Config modified: Double-tap status bar to SOS: ${checked ? 'ACTIVE' : 'INACTIVE'}`);
+                            }}
+                            className="w-4 h-4 accent-amber-500 cursor-pointer flex-shrink-0"
+                          />
+                        </div>
+
+                        {/* Silent GPS Mode Toggle Switch */}
+                        <div className="bg-slate-950 p-3 rounded-xl border border-teal-950/85 flex justify-between items-center bg-teal-950/5">
+                          <div className="flex flex-col pr-2">
+                            <span className="text-[10px] font-black uppercase text-teal-400">🔇 Silent GPS Mode</span>
+                            <span className="text-[8px] text-zinc-450 leading-tight mt-0.5 font-sans">Suppresses all automatic GPS coordinate polling messages and location ticks in the developer console to maintain stealth telemetry.</span>
+                          </div>
+                          <input
+                            type="checkbox"
+                            checked={settings.silentGpsUpdates}
+                            onChange={(e) => {
+                              const checked = e.target.checked;
+                              setSettings({ ...settings, silentGpsUpdates: checked });
+                              addLog('info', `Config modified: Silent GPS Mode set to: ${checked ? 'ACTIVE (Console logs muted)' : 'INACTIVE (Console logs visible)'}`);
+                            }}
+                            className="w-4 h-4 accent-teal-500 cursor-pointer flex-shrink-0"
+                          />
+                        </div>
+
+                        {/* Lock Screen Timeout Switch */}
+                        <div className="bg-slate-950 p-3 rounded-xl border border-purple-950 flex justify-between items-center bg-purple-950/10">
+                          <div className="flex flex-col pr-2">
+                            <span className="text-[10px] font-black uppercase text-purple-400">💤 Lock Screen Timeout</span>
+                            <span className="text-[8px] text-zinc-450 leading-tight mt-0.5 font-sans">Enforce an automatic 5-minute inactivity lock screen if the system is left unattended on the main security dashboard.</span>
+                          </div>
+                          <input
+                            type="checkbox"
+                            checked={settings.lockScreenTimeout}
+                            onChange={(e) => {
+                              const checked = e.target.checked;
+                              setSettings({ ...settings, lockScreenTimeout: checked });
+                              addLog('info', `Config modified: Lock Screen Timeout set to: ${checked ? 'ACTIVE (5m Idle Lock enabled)' : 'INACTIVE'}`);
+                            }}
+                            className="w-4 h-4 accent-purple-500 cursor-pointer flex-shrink-0"
+                          />
+                        </div>
+
+                        {/* Auto-Send SMS under Duress toggle */}
+                        <div className="bg-slate-950 p-3 rounded-xl border border-rose-950 flex justify-between items-center bg-rose-950/10">
+                          <div className="flex flex-col pr-2">
+                            <span className="text-[10px] font-black uppercase text-rose-400">📲 Auto-Send SMS (Duress)</span>
+                            <span className="text-[8px] text-zinc-450 leading-tight mt-0.5 font-sans">Automatically dispatch a predefined emergency SMS message to your custom contact list whenever the screen is locked/unlocked under duress or coercion.</span>
+                          </div>
+                          <input
+                            type="checkbox"
+                            checked={settings.autoSendSmsDuress || false}
+                            onChange={(e) => {
+                              const checked = e.target.checked;
+                              setSettings({ ...settings, autoSendSmsDuress: checked });
+                              addLog('info', `Config modified: Auto-Send SMS on Duress Lock/Unlock: ${checked ? 'ACTIVE' : 'INACTIVE'}`);
+                            }}
+                            className="w-4 h-4 accent-rose-500 cursor-pointer flex-shrink-0"
+                          />
+                        </div>
+
+                        {/* Battery-Efficiency Toggles (Battery < 20%) */}
+                        <div className="bg-slate-950 p-3 rounded-xl border border-emerald-950/70 space-y-3 bg-emerald-950/5">
+                          <div className="flex flex-col">
+                            <span className="text-[10px] font-black uppercase text-emerald-400 flex items-center gap-1">
+                              <span className="w-1.5 h-1.5 rounded-full bg-emerald-500 inline-block animate-pulse" />
+                              Eco Power-Saver settings (Battery &lt; 20%)
+                            </span>
+                            <span className="text-[8px] text-zinc-500 leading-tight mt-0.5">Automated low-power policies that activate when smartphone charge drops below 20%.</span>
+                          </div>
+
+                          {/* Limit GPS Polling frequency */}
+                          <div className="space-y-2 pt-1 border-t border-slate-900">
+                            <div className="flex justify-between items-center">
+                              <label className="flex flex-col cursor-pointer select-none pr-2">
+                                <span className="text-[10px] font-bold text-slate-200">Limit GPS Polling Rate</span>
+                                <span className="text-[8px] text-zinc-500 leading-none">Throttle high-frequency GPS coordinate queries to save battery</span>
+                              </label>
+                              <input
+                                type="checkbox"
+                                checked={settings.limitGpsOnLowBattery}
+                                onChange={(e) => {
+                                  setSettings({ ...settings, limitGpsOnLowBattery: e.target.checked });
+                                  addLog('info', `Eco Config: Limit GPS frequency on low battery set to: ${e.target.checked ? 'ACTIVE' : 'INACTIVE'}`);
+                                }}
+                                className="w-4 h-4 accent-emerald-500 cursor-pointer flex-shrink-0"
+                              />
+                            </div>
+
+                            {settings.limitGpsOnLowBattery && (
+                              <div className="bg-slate-900 border border-slate-800/80 p-2 rounded-lg space-y-1.5">
+                                <div className="flex justify-between text-[8px] font-mono text-slate-400">
+                                  <span>LOW BATTERY POLLING FREQUENCY</span>
+                                  <span className="text-emerald-400 font-bold">{settings.gpsLowBatteryInterval} SECONDS</span>
+                                </div>
+                                <input
+                                  type="range"
+                                  min="20"
+                                  max="180"
+                                  step="10"
+                                  value={settings.gpsLowBatteryInterval}
+                                  onChange={(e) => {
+                                    const val = parseInt(e.target.value, 10);
+                                    setSettings({ ...settings, gpsLowBatteryInterval: val });
+                                  }}
+                                  className="w-full accent-emerald-500 h-1 bg-slate-950 rounded cursor-pointer"
+                                />
+                                <div className="flex justify-between text-[7.5px] text-slate-500 font-mono leading-none">
+                                  <span>20s (Fast Eco)</span>
+                                  <span>180s (Max Life)</span>
+                                </div>
+                              </div>
+                            )}
+                          </div>
+
+                          {/* Disable non-essential background radio scans */}
+                          <div className="flex justify-between items-center pt-2 border-t border-slate-900">
+                            <label className="flex flex-col cursor-pointer select-none pr-2">
+                              <span className="text-[10px] font-bold text-slate-200">Disable Background WiFi/BT scans</span>
+                              <span className="text-[8px] text-zinc-500 leading-tight">Block passive BLE beacon & WiFi hotspot diagnostic tracking inside emergency alerts</span>
+                            </label>
+                            <input
+                              type="checkbox"
+                              checked={settings.disableRadiosOnLowBattery}
+                              onChange={(e) => {
+                                setSettings({ ...settings, disableRadiosOnLowBattery: e.target.checked });
+                                addLog('info', `Eco Config: Disable radios on low battery set to: ${e.target.checked ? 'ACTIVE' : 'INACTIVE'}`);
+                              }}
+                              className="w-4 h-4 accent-emerald-500 cursor-pointer flex-shrink-0"
+                            />
+                          </div>
+                        </div>
+
+                        {/* Outgoing Alert Group Filtering */}
+                        <div className="bg-slate-950 p-3 rounded-xl border border-slate-850 space-y-2">
+                          <div className="flex flex-col mb-1 animate-pulse">
+                            <span className="text-[10px] font-black uppercase text-amber-500 flex items-center gap-1.5">
+                              <span className="w-1.5 h-1.5 rounded-full bg-amber-500 inline-block" />
+                              Active Recipient Groups
+                            </span>
+                            <span className="text-[8px] text-slate-500 leading-none mt-0.5">Filter outgoing emergency alerts by checking allowed contact groups</span>
+                          </div>
+                          
+                          <div className="grid grid-cols-2 gap-2 mt-1">
+                            {['Family', 'Emergency Services', 'Police', 'Other'].map((groupName) => {
+                              const isChecked = settings.enabledGroups.includes(groupName);
+                              return (
+                                <label
+                                  key={groupName}
+                                  className={`flex items-center gap-1.5 p-2 rounded-lg border cursor-pointer select-none transition-all ${
+                                    isChecked
+                                      ? 'bg-amber-950/20 border-amber-900/50 text-amber-400'
+                                      : 'bg-slate-900 border-slate-800 text-slate-500 hover:text-slate-400'
+                                  }`}
+                                >
+                                  <input
+                                    type="checkbox"
+                                    checked={isChecked}
+                                    onChange={(e) => {
+                                      const updatedGroups = e.target.checked
+                                        ? [...settings.enabledGroups, groupName]
+                                        : settings.enabledGroups.filter(g => g !== groupName);
+                                      setSettings({ ...settings, enabledGroups: updatedGroups });
+                                      addLog('info', `Alert Filter: Group "${groupName}" turned ${e.target.checked ? 'ACTIVE' : 'FILTERED OUT'} for outgoing dispatches.`);
+                                    }}
+                                    className="accent-amber-500 cursor-pointer w-3.5 h-3.5"
+                                  />
+                                  <span className="text-[9px] font-bold uppercase tracking-tight">{groupName}</span>
+                                </label>
+                              );
+                            })}
+                          </div>
+                        </div>
+
                         {/* Global device ID */}
                         <div className="space-y-1">
                           <label className="text-[10px] uppercase font-black block text-slate-500">Global Device ID</label>
@@ -1211,6 +1894,18 @@ export default function App() {
                                 className="w-full bg-slate-950 border border-slate-800 rounded p-1 text-white font-mono"
                               />
                             </div>
+                            <div>
+                              <label className="block text-[#a7a7a7] mb-0.5">Predefined Duress MSG</label>
+                              <input
+                                type="text"
+                                value={settings.predefinedMessages.duress || ''}
+                                onChange={(e) => setSettings({
+                                  ...settings,
+                                  predefinedMessages: { ...settings.predefinedMessages, duress: e.target.value }
+                                })}
+                                className="w-full bg-slate-950 border border-slate-800 rounded p-1 text-white font-mono"
+                              />
+                            </div>
                           </div>
                         </div>
 
@@ -1267,6 +1962,23 @@ export default function App() {
                       addLog={addLog}
                       lang={language}
                       t={t}
+                      onAddRecentAlert={addRecentAlert}
+                      liveShareUrl={liveShareUrl}
+                      shareTimeLeft={shareTimeLeft}
+                      onGenerateLiveShare={handleGenerateLiveShare}
+                      onAddFileToMemory={(newFile) => {
+                        setFolders((prev) => {
+                          return prev.map((fld) => {
+                            if (fld.id === 'root-nanados') {
+                              return {
+                                ...fld,
+                                children: fld.children ? [...fld.children, newFile] : [newFile],
+                              };
+                            }
+                            return fld;
+                          });
+                        });
+                      }}
                     />
                   )}
 
@@ -1291,6 +2003,7 @@ export default function App() {
                       addLog={addLog}
                       lang={language}
                       t={t}
+                      onAddRecentAlert={addRecentAlert}
                     />
                   )}
 
@@ -1305,6 +2018,8 @@ export default function App() {
                       addLog={addLog}
                       lang={language}
                       t={t}
+                      recentAlerts={recentAlerts}
+                      onClearHistory={handleClearHistory}
                     />
                   )}
 
@@ -1346,6 +2061,11 @@ export default function App() {
               }}
               batteryPower={batteryPower}
               onBatteryPowerChange={setBatteryPower}
+              onSimulateIdleLock={() => {
+                setIsIdleLocked(true);
+                addLog('warning', '💤 [Privacy Simulation] Simulated 5-minute inactivity. Device lockdown triggered.');
+                triggerDuressSms('LOCK');
+              }}
             />
           </div>
 

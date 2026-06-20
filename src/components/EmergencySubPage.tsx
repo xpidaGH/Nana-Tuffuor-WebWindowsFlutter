@@ -1,6 +1,6 @@
-import { useState } from 'react';
-import { ShieldCheck, BookOpen, Settings, CheckCircle, HelpCircle, XCircle, Users, Search, Plus, Trash2, Camera, Mic } from 'lucide-react';
-import { EmergencyType, Contact, GeneralSettings } from '../types';
+import { useState, useRef, useEffect } from 'react';
+import { ShieldCheck, BookOpen, Settings, CheckCircle, HelpCircle, XCircle, Users, Search, Plus, Trash2, Camera, Mic, Volume2, Share2, Copy, Check } from 'lucide-react';
+import { EmergencyType, Contact, GeneralSettings, RecentAlert, FileItem } from '../types';
 
 interface EmergencySubPageProps {
   type: EmergencyType;
@@ -16,6 +16,11 @@ interface EmergencySubPageProps {
   addLog: (type: 'info' | 'success' | 'warning' | 'alert', message: string) => void;
   lang: string;
   t: (key: string) => string;
+  onAddRecentAlert?: (alert: Omit<RecentAlert, 'id' | 'timestamp'>) => void;
+  liveShareUrl?: string | null;
+  shareTimeLeft?: number;
+  onGenerateLiveShare?: () => void;
+  onAddFileToMemory?: (file: FileItem) => void;
 }
 
 export default function EmergencySubPage({
@@ -32,6 +37,11 @@ export default function EmergencySubPage({
   addLog,
   lang,
   t,
+  onAddRecentAlert,
+  liveShareUrl,
+  shareTimeLeft,
+  onGenerateLiveShare,
+  onAddFileToMemory,
 }: EmergencySubPageProps) {
   // Local states for sub-page custom variables, overrides global settings if specified
   const [predefinedText, setPredefinedText] = useState(
@@ -47,17 +57,325 @@ export default function EmergencySubPage({
   const [activeTab, setActiveTab] = useState<'content' | 'help' | 'settings'>('content');
   const [contacts, setContacts] = useState<Contact[]>([...globalSettings.respondents]);
   const [searchQuery, setSearchQuery] = useState('');
-  const [newContact, setNewContact] = useState({ name: '', phone: '', email: '', whatsApp: '' });
+  const [newContact, setNewContact] = useState<{
+    name: string;
+    phone: string;
+    email: string;
+    whatsApp: string;
+    group: 'Family' | 'Emergency Services' | 'Police' | 'Other';
+  }>({ name: '', phone: '', email: '', whatsApp: '', group: 'Family' });
   const [showAddContact, setShowAddContact] = useState(false);
 
   // Active Alert Simulation states
   const [isAlerting, setIsAlerting] = useState(false);
   const [simulatedPhotosSent, setSimulatedPhotosSent] = useState<string[]>([]);
   const [simulatedAudioStatus, setSimulatedAudioStatus] = useState<string>('');
+  const [sirenEnabled, setSirenEnabled] = useState(false);
+
+  // Voice Memo recording states and refs
+  const [isRecording, setIsRecording] = useState(false);
+  const [recordingSeconds, setRecordingSeconds] = useState(0);
+  const mediaRecorderRef = useRef<any>(null);
+  const audioChunksRef = useRef<any[]>([]);
+  const streamRef = useRef<any>(null);
+
+  // Clean up any recording stream and timers when unmounting
+  useEffect(() => {
+    return () => {
+      if (mediaRecorderRef.current && mediaRecorderRef.current.state !== 'inactive') {
+        try {
+          mediaRecorderRef.current.stop();
+        } catch (e) {}
+      }
+      if (streamRef.current) {
+        try {
+          streamRef.current.getTracks().forEach((track: any) => track.stop());
+        } catch (e) {}
+      }
+    };
+  }, []);
+
+  // Countdown timer for 30 seconds
+  useEffect(() => {
+    if (!isRecording) return;
+    const interval = setInterval(() => {
+      setRecordingSeconds((prev) => {
+        if (prev >= 30) {
+          clearInterval(interval);
+          handleStopRecording();
+          return 30;
+        }
+        return prev + 1;
+      });
+    }, 1000);
+    return () => clearInterval(interval);
+  }, [isRecording]);
+
+  const handleStartRecording = () => {
+    audioChunksRef.current = [];
+    setRecordingSeconds(0);
+
+    if (navigator.mediaDevices && navigator.mediaDevices.getUserMedia) {
+      navigator.mediaDevices.getUserMedia({ audio: true })
+        .then((stream) => {
+          streamRef.current = stream;
+          let mediaRecorder;
+          try {
+            mediaRecorder = new MediaRecorder(stream, { mimeType: 'audio/webm' });
+          } catch (e) {
+            mediaRecorder = new MediaRecorder(stream);
+          }
+          mediaRecorderRef.current = mediaRecorder;
+
+          mediaRecorder.ondataavailable = (event) => {
+            if (event.data && event.data.size > 0) {
+              audioChunksRef.current.push(event.data);
+            }
+          };
+
+          mediaRecorder.onstop = () => {
+            const audioBlob = new Blob(audioChunksRef.current, { type: 'audio/wav' });
+            const timestampStr = new Date().toISOString().replace(/T/, ' ').replace(/\..+/, '').replace(/:/g, '-');
+            const fileName = `voice_memo_SOS_${timestampStr}.wav`;
+            const sizeStr = `${(audioBlob.size / 1024).toFixed(1)} KB`;
+
+            const newFile: FileItem = {
+              id: Math.random().toString(),
+              name: fileName,
+              type: 'file',
+              path: `/assets/nanasos/${fileName}`,
+              size: sizeStr,
+            };
+
+            if (onAddFileToMemory) {
+              onAddFileToMemory(newFile);
+            }
+            addLog('success', `🎙️ [Voice Memo Saved] Successfully recorded 30-second live audio memo: "${fileName}" (${sizeStr}) saved to local secure store.`);
+            
+            stream.getTracks().forEach((track) => track.stop());
+            streamRef.current = null;
+          };
+
+          mediaRecorder.start();
+          setIsRecording(true);
+          addLog('info', '🎙️ Live Microphone Voice Memo recording initiated successfully (30s duration).');
+        })
+        .catch((err) => {
+          addLog('warning', '⚠️ Microscope/Microphone permission was blocked. Engaging high-precision secure audio stream simulation.');
+          startSimulationRecording();
+        });
+    } else {
+      addLog('warning', '⚠️ Hardware audio interfaces not supported. Engaging high-precision secure audio stream simulation.');
+      startSimulationRecording();
+    }
+  };
+
+  const startSimulationRecording = () => {
+    setIsRecording(true);
+  };
+
+  const handleStopRecording = () => {
+    if (mediaRecorderRef.current && mediaRecorderRef.current.state !== 'inactive') {
+      try {
+        mediaRecorderRef.current.stop();
+      } catch (e) {}
+    } else {
+      const timestampStr = new Date().toISOString().replace(/T/, ' ').replace(/\..+/, '').replace(/:/g, '-');
+      const fileName = `voice_memo_SOS_${timestampStr}.wav`;
+      const sizeStr = '940 KB';
+
+      const newFile: FileItem = {
+        id: Math.random().toString(),
+        name: fileName,
+        type: 'file',
+        path: `/assets/nanasos/${fileName}`,
+        size: sizeStr,
+      };
+
+      if (onAddFileToMemory) {
+        onAddFileToMemory(newFile);
+      }
+      addLog('success', `🎙️ [Voice Memo Saved] Successfully recorded 30-second simulated live audio memo: "${fileName}" (${sizeStr}) saved to local secure store.`);
+    }
+    setIsRecording(false);
+  };
+
+  // Web Audio API Synthesizer refs for audible deterrent siren
+  const audioCtxRef = useRef<AudioContext | null>(null);
+  const oscRef = useRef<OscillatorNode | null>(null);
+  const gainRef = useRef<GainNode | null>(null);
+  const sweepIntervalRef = useRef<number | null>(null);
+
+  const startSirenAudio = () => {
+    try {
+      stopSirenAudio();
+
+      const AudioContextClass = window.AudioContext || (window as any).webkitAudioContext;
+      if (!AudioContextClass) return;
+
+      const ctx = new AudioContextClass();
+      audioCtxRef.current = ctx;
+
+      const osc = ctx.createOscillator();
+      const gain = ctx.createGain();
+
+      // Piercing high-frequency sawtooth wave
+      osc.type = 'sawtooth';
+      osc.frequency.setValueAtTime(850, ctx.currentTime);
+
+      gain.gain.setValueAtTime(0.0, ctx.currentTime);
+      gain.gain.linearRampToValueAtTime(0.4, ctx.currentTime + 0.15); // Loud volume output
+
+      osc.connect(gain);
+      gain.connect(ctx.destination);
+      osc.start();
+
+      oscRef.current = osc;
+      gainRef.current = gain;
+
+      let ascending = true;
+      let freq = 850;
+      const interval = setInterval(() => {
+        if (!oscRef.current || !audioCtxRef.current) return;
+        const now = audioCtxRef.current.currentTime;
+        if (ascending) {
+          freq += 180;
+          if (freq >= 1650) ascending = false;
+        } else {
+          freq -= 180;
+          if (freq <= 850) ascending = true;
+        }
+        oscRef.current.frequency.exponentialRampToValueAtTime(freq, now + 0.08);
+      }, 100);
+
+      sweepIntervalRef.current = interval as any;
+      addLog('success', '🔊 High-frequency audible deterrent siren loop engaged via device speaker.');
+    } catch (err: any) {
+      addLog('warning', `Could not initialize audio speaker: ${err.message || err}`);
+    }
+  };
+
+  const stopSirenAudio = () => {
+    if (sweepIntervalRef.current) {
+      clearInterval(sweepIntervalRef.current);
+      sweepIntervalRef.current = null;
+    }
+    try {
+      if (gainRef.current && audioCtxRef.current) {
+        gainRef.current.gain.cancelScheduledValues(audioCtxRef.current.currentTime);
+        gainRef.current.gain.setValueAtTime(gainRef.current.gain.value, audioCtxRef.current.currentTime);
+        gainRef.current.gain.exponentialRampToValueAtTime(0.0001, audioCtxRef.current.currentTime + 0.15);
+      }
+      setTimeout(() => {
+        if (oscRef.current) {
+          try { oscRef.current.stop(); } catch (e) {}
+          oscRef.current = null;
+        }
+        if (audioCtxRef.current && audioCtxRef.current.state !== 'closed') {
+          audioCtxRef.current.close().catch(() => {});
+          audioCtxRef.current = null;
+        }
+      }, 200);
+    } catch (e) {}
+  };
+
+  const [sirenDelay, setSirenDelay] = useState<number>(0);
+  const [sirenCountdown, setSirenCountdown] = useState<number | null>(null);
+  const sirenTimeoutRef = useRef<any>(null);
+
+  useEffect(() => {
+    if (sirenCountdown === null) return;
+    if (sirenCountdown <= 0) {
+      setSirenCountdown(null);
+      startSirenAudio();
+      return;
+    }
+    const timer = setTimeout(() => {
+      setSirenCountdown((prev) => (prev !== null ? prev - 1 : null));
+    }, 1000);
+    return () => clearTimeout(timer);
+  }, [sirenCountdown]);
+
+  // Safe component destruction sound disarming
+  useEffect(() => {
+    return () => {
+      stopSirenAudio();
+      if (sirenTimeoutRef.current) {
+        clearTimeout(sirenTimeoutRef.current);
+      }
+    };
+  }, []);
+
+  // Real-time Live GPS location security sharing variables
+  const [localLiveShareUrl, setLocalLiveShareUrl] = useState<string | null>(null);
+  const [localShareTimeLeft, setLocalShareTimeLeft] = useState<number>(0);
+  const [copiedLink, setCopiedLink] = useState(false);
+
+  const finalLiveShareUrl = liveShareUrl !== undefined ? liveShareUrl : localLiveShareUrl;
+  const finalShareTimeLeft = shareTimeLeft !== undefined ? shareTimeLeft : localShareTimeLeft;
+
+  useEffect(() => {
+    if (shareTimeLeft !== undefined) return; // Managed by parent App.tsx
+    if (localShareTimeLeft <= 0) return;
+    const interval = setInterval(() => {
+      setLocalShareTimeLeft((prev) => {
+        if (prev <= 1) {
+          clearInterval(interval);
+          setLocalLiveShareUrl(null);
+          addLog('warning', '⏳ Dynamic GPS sharing trace token has expired.');
+          return 0;
+        }
+        return prev - 1;
+      });
+    }, 1000);
+    return () => clearInterval(interval);
+  }, [localShareTimeLeft, shareTimeLeft]);
+
+  const handleGenerateLiveShare = () => {
+    if (onGenerateLiveShare) {
+      onGenerateLiveShare();
+    } else {
+      const uniqueId = Math.random().toString(36).substring(2, 10);
+      const mockUrl = `https://nanasos.live/track/${globalSettings.deviceId || 'NSOS'}/${uniqueId}?lat=${gps.lat.toFixed(6)}&lng=${gps.lng.toFixed(6)}`;
+      setLocalLiveShareUrl(mockUrl);
+      setLocalShareTimeLeft(3600); // 1 hour validity
+      addLog('success', `🔗 [Live Link Engine] Generated secure, high-precision public locator trace card token.`);
+    }
+  };
+
+  const handleCopyLink = () => {
+    const urlToCopy = finalLiveShareUrl;
+    if (!urlToCopy) return;
+    navigator.clipboard.writeText(urlToCopy);
+    setCopiedLink(true);
+    addLog('info', '📋 Live GPS sharing token link copied to device clipboard.');
+    setTimeout(() => setCopiedLink(false), 2000);
+  };
 
   const triggerSOS = () => {
     setIsAlerting(true);
     addLog('alert', `Initializing ${title} Protocol ...`);
+    handleStartRecording();
+
+    if (onAddRecentAlert) {
+      onAddRecentAlert({
+        type: type,
+        title: `${title} Manually Activated`,
+        outcome: 'Completed (Emergency broadside dispatched)',
+        phone: simNumber || '+233 24 551 2942',
+        sender: 'Self (Triggered manually)',
+        gps: gps
+      });
+    }
+
+    if (sirenEnabled) {
+      if (sirenDelay > 0) {
+        addLog('warning', `⏳ [Siren Delay Engine] Siren delivery scheduled automatically in ${sirenDelay} seconds.`);
+        setSirenCountdown(sirenDelay);
+      } else {
+        startSirenAudio();
+      }
+    }
 
     // 1. Build Custom Message String
     const formattedGPS = `LAT:${gps.lat.toFixed(6)}_LNG:${gps.lng.toFixed(6)}`;
@@ -65,8 +383,22 @@ export default function EmergencySubPage({
 
     addLog('info', `Constructed NanaSOS Payload: ${customMessage}`);
 
+    // Filter transmission targets based on groups selected in Settings
+    const activeGroups = globalSettings.enabledGroups || ['Family', 'Emergency Services', 'Police', 'Other'];
+    const activeContacts = contacts.filter((c) => activeGroups.includes(c.group || 'Other'));
+    const filteredOutContacts = contacts.filter((c) => !activeGroups.includes(c.group || 'Other'));
+
+    if (filteredOutContacts.length > 0) {
+      const bypassedNames = filteredOutContacts.map(c => `${c.name} (${c.group || 'Other'})`).join(', ');
+      addLog('warning', `⚠️ Group Filters Active: Bypassed alert dispatches for: [${bypassedNames}] because these groups are turned off in settings.`);
+    }
+
+    if (activeContacts.length === 0) {
+      addLog('warning', '⚠️ Outgoing Alert Canceled: No contacts belong to any of the active categories currently enabled. Alerts are fully filtered!');
+    }
+
     // Log the transmission targets
-    contacts.forEach((c) => {
+    activeContacts.forEach((c) => {
       addLog(
         'success',
         `Dispatched NanaSOS payload with title: "NanaSOS" to: [Email: ${c.email}], [WhatsApp: ${c.whatsApp}], [Tel: ${c.phone}]`
@@ -111,6 +443,8 @@ export default function EmergencySubPage({
       clearInterval(photoIntervalId);
       clearInterval(audioIntervalId);
       setIsAlerting(false);
+      stopSirenAudio();
+      setSirenCountdown(null);
       addLog('info', `${title} Alert Sim complete (Automatic rate throttle).`);
     }, 18000);
   };
@@ -126,13 +460,16 @@ export default function EmergencySubPage({
     if (!newContact.name || !newContact.phone) return;
     const item: Contact = {
       id: Math.random().toString(),
-      ...newContact,
+      name: newContact.name,
+      phone: newContact.phone,
+      email: newContact.email,
       whatsApp: newContact.whatsApp || newContact.phone,
+      group: newContact.group,
     };
     setContacts([...contacts, item]);
-    setNewContact({ name: '', phone: '', email: '', whatsApp: '' });
+    setNewContact({ name: '', phone: '', email: '', whatsApp: '', group: 'Family' });
     setShowAddContact(false);
-    addLog('success', `Added new respondent contact: ${item.name}`);
+    addLog('success', `Added new respondent contact: ${item.name} [Group: ${item.group}]`);
   };
 
   const removeContact = (id: string) => {
@@ -252,6 +589,19 @@ export default function EmergencySubPage({
                   onChange={(e) => setNewContact({ ...newContact, whatsApp: e.target.value })}
                   className="bg-slate-950 border border-slate-700 rounded p-1.5 text-white col-span-2"
                 />
+                <div className="col-span-2">
+                  <label className="text-[9px] uppercase font-bold text-slate-400 block mb-1">Group Category</label>
+                  <select
+                    value={newContact.group}
+                    onChange={(e) => setNewContact({ ...newContact, group: e.target.value as any })}
+                    className="w-full bg-slate-950 border border-slate-700 rounded p-1.5 text-slate-200 text-xs focus:outline-none focus:border-amber-550"
+                  >
+                    <option value="Family">Family</option>
+                    <option value="Emergency Services">Emergency Services</option>
+                    <option value="Police">Police</option>
+                    <option value="Other">Other</option>
+                  </select>
+                </div>
               </div>
               <div className="flex justify-end gap-2">
                 <button
@@ -271,23 +621,45 @@ export default function EmergencySubPage({
           )}
 
           <div className="space-y-1.5 max-h-[180px] overflow-y-auto">
-            {filteredContacts.map((c) => (
-              <div
-                key={c.id}
-                className="bg-slate-900/60 border border-slate-800 p-2 rounded-lg flex justify-between items-center text-[11px]"
-              >
-                <div>
-                  <div className="font-bold text-slate-200">{c.name}</div>
-                  <div className="text-slate-400 font-mono">
-                    📞 {c.phone} | WA {c.whatsApp}
+            {filteredContacts.map((c) => {
+              const isActiveGroup = (globalSettings.enabledGroups || []).includes(c.group || 'Other');
+              return (
+                <div
+                  key={c.id}
+                  className={`border p-2 rounded-lg flex justify-between items-center text-[11px] transition-all ${
+                    isActiveGroup 
+                      ? 'bg-slate-900/60 border-slate-800' 
+                      : 'bg-slate-955/20 border-slate-900/40 opacity-55'
+                  }`}
+                >
+                  <div className="space-y-1 flex-1">
+                    <div className="flex items-center gap-1.5 flex-wrap">
+                      <span className="font-bold text-slate-200">{c.name}</span>
+                      <span className={`text-[7px] font-black uppercase px-1 py-0.5 rounded leading-none ${
+                        c.group === 'Family' ? 'bg-indigo-950 text-indigo-400 border border-indigo-900/30' :
+                        c.group === 'Emergency Services' ? 'bg-amber-950 text-amber-400 border border-amber-900/30' :
+                        c.group === 'Police' ? 'bg-rose-950 text-rose-400 border border-rose-900/30' :
+                        'bg-slate-950 text-slate-400 border border-slate-900/30'
+                      }`}>
+                        {c.group || 'Other'}
+                      </span>
+                      {!isActiveGroup && (
+                        <span className="text-[7.5px] font-bold text-red-400 bg-red-950/40 border border-red-900 px-1 rounded animate-pulse">
+                          FILTERED OUT
+                        </span>
+                      )}
+                    </div>
+                    <div className="text-slate-400 font-mono text-[10px] space-y-0.5">
+                      <div>📞 {c.phone} | WA {c.whatsApp}</div>
+                      <div>✉️ {c.email}</div>
+                    </div>
                   </div>
-                  <div className="text-slate-400 font-mono">✉️ {c.email}</div>
+                  <button onClick={() => removeContact(c.id)} className="text-rose-500 hover:text-rose-400 p-1 flex-shrink-0">
+                    <Trash2 className="w-3.5 h-3.5" />
+                  </button>
                 </div>
-                <button onClick={() => removeContact(c.id)} className="text-rose-500 hover:text-rose-400 p-1">
-                  <Trash2 className="w-3.5 h-3.5" />
-                </button>
-              </div>
-            ))}
+              );
+            })}
           </div>
         </div>
       )}
@@ -302,6 +674,139 @@ export default function EmergencySubPage({
               onChange={(e) => setPredefinedText(e.target.value)}
               className="w-full bg-slate-900 border border-slate-700 rounded-lg p-2.5 text-xs text-white h-20 focus:outline-none focus:border-rose-500 font-mono tracking-wide leading-relaxed resize-none"
             />
+          </div>
+
+          {/* Audible Deterrent / Siren Toggle Block */}
+          <div className="bg-slate-950/80 border border-slate-800 p-3.5 rounded-xl space-y-3">
+            <div className="flex justify-between items-center">
+              <div className="flex flex-col pr-2">
+                <span className="text-xs font-bold text-slate-200 uppercase tracking-wide flex items-center gap-1.5">
+                  <Volume2 className="w-3.5 h-3.5 text-amber-500" />
+                  Audible Deterrent Siren
+                </span>
+                <span className="text-[9px] text-slate-400 leading-tight mt-0.5">Triggers a high-pitched piercing alarm sound to alert bystanders and deter attackers.</span>
+              </div>
+              <label className="relative inline-flex items-center cursor-pointer flex-shrink-0">
+                <input
+                  type="checkbox"
+                  checked={sirenEnabled}
+                  onChange={(e) => {
+                    const val = e.target.checked;
+                    setSirenEnabled(val);
+                    addLog('info', `Audio Alarm System: Siren trigger configured to: ${val ? 'ON' : 'OFF'}`);
+                    if (!val) {
+                      stopSirenAudio();
+                      setSirenCountdown(null);
+                      if (sirenTimeoutRef.current) {
+                        clearTimeout(sirenTimeoutRef.current);
+                        sirenTimeoutRef.current = null;
+                      }
+                    }
+                  }}
+                  className="sr-only peer"
+                />
+                <div className="w-9 h-5 bg-slate-800 rounded-full peer peer-checked:after:translate-x-full peer-checked:after:border-white after:content-[''] after:absolute after:top-0.5 after:left-[2px] after:bg-slate-450 after:border-slate-300 after:border after:rounded-full after:h-4 after:w-4 after:transition-all peer-checked:bg-rose-600"></div>
+              </label>
+            </div>
+
+            {sirenEnabled && (
+              <div className="space-y-2.5 pt-2.5 border-t border-slate-900">
+                <div className="flex items-center justify-between text-[11px]">
+                  <label className="text-slate-300 font-bold flex flex-col">
+                    <span>Siren Trigger Delay</span>
+                    <span className="text-[8.5px] text-zinc-500 font-normal">Delay siren playback after alert is initiated</span>
+                  </label>
+                  <select
+                    value={sirenDelay}
+                    onChange={(e) => {
+                      const val = parseInt(e.target.value, 10);
+                      setSirenDelay(val);
+                      addLog('info', `Audio Alarm System: Siren trigger delay configured to: ${val === 0 ? 'Immediate' : `${val} Seconds`}`);
+                    }}
+                    className="bg-slate-900 border border-slate-800 text-slate-200 text-[10px] font-bold rounded px-2 py-1 focus:outline-none focus:border-rose-500 cursor-pointer"
+                  >
+                    <option value={0}>Immediate (0s)</option>
+                    <option value={5}>5 Seconds</option>
+                    <option value={10}>10 Seconds</option>
+                    <option value={30}>30 Seconds</option>
+                  </select>
+                </div>
+
+                <div className="flex items-center gap-2 justify-between">
+                  <span className="text-[9px] font-mono text-zinc-500">Audio feedback: Web Audio sweeping pitch (850Hz-1650Hz)</span>
+                  <button
+                    onClick={() => {
+                      if (sweepIntervalRef.current) {
+                        stopSirenAudio();
+                        addLog('info', '🔊 Test siren stopped.');
+                      } else {
+                        startSirenAudio();
+                        addLog('info', '🔊 Testing high-frequency siren pitch pattern (sounds continuously). Tap Stop Test to silence.');
+                      }
+                    }}
+                    className={`text-[8px] font-black uppercase px-2 py-1 rounded transition-all active:scale-95 cursor-pointer ${
+                      sweepIntervalRef.current ? 'bg-red-750 text-white animate-pulse' : 'bg-slate-800 text-slate-300 hover:bg-slate-700'
+                    }`}
+                  >
+                    {sweepIntervalRef.current ? 'Stop Test' : 'Test Siren sound'}
+                  </button>
+                </div>
+              </div>
+            )}
+          </div>
+
+          {/* Temporary Live Share Location Block */}
+          <div className="bg-slate-950/80 border border-slate-800 p-3.5 rounded-xl space-y-3">
+            <div className="flex flex-col">
+              <span className="text-xs font-bold text-slate-200 uppercase tracking-wide flex items-center gap-1.5">
+                <Share2 className="w-3.5 h-3.5 text-emerald-500" />
+                Real-Time Location Sharing
+              </span>
+              <span className="text-[9px] text-slate-400 leading-tight mt-0.5">
+                Generate a temporary cryptographic dynamic tracking link so responders can track your position live.
+              </span>
+            </div>
+
+            {!finalLiveShareUrl ? (
+              <button
+                onClick={handleGenerateLiveShare}
+                className="w-full bg-emerald-600/10 hover:bg-emerald-650/20 text-emerald-400 border border-emerald-500/30 text-[10px] font-black uppercase py-2.5 rounded-lg flex items-center justify-center gap-1.5 active:scale-95 transition-all cursor-pointer"
+              >
+                <Share2 className="w-3.5 h-3.5" />
+                Create Dynamic Share Link
+              </button>
+            ) : (
+              <div className="space-y-2 bg-slate-900/60 p-2.5 rounded-lg border border-emerald-500/20 animate-[fadeIn_0.2s_ease-out]">
+                <div className="flex justify-between items-center text-[9px]">
+                  <span className="text-emerald-400 font-bold flex items-center gap-1">
+                    <span className="w-1.5 h-1.5 rounded-full bg-emerald-500 animate-ping inline-block" />
+                    Surveillance Link Active
+                  </span>
+                  <span className="font-mono text-slate-400">
+                    Expires: {Math.floor(finalShareTimeLeft / 60)}:{(finalShareTimeLeft % 60).toString().padStart(2, '0')}
+                  </span>
+                </div>
+                
+                <div className="flex gap-1">
+                  <input
+                    type="text"
+                    readOnly
+                    value={finalLiveShareUrl}
+                    className="flex-1 bg-slate-950 border border-slate-800 text-[8px] font-mono text-zinc-300 rounded p-1.5 focus:outline-none select-all"
+                  />
+                  <button
+                    onClick={handleCopyLink}
+                    className="bg-emerald-650 hover:bg-emerald-700 text-white p-1.5 rounded flex items-center justify-center cursor-pointer transition-colors"
+                  >
+                    {copiedLink ? <Check className="w-3.5 h-3.5" /> : <Copy className="w-3.5 h-3.5" />}
+                  </button>
+                </div>
+                
+                <p className="text-[8.5px] text-zinc-400 leading-tight italic">
+                  Temporary public live trace is active. Respondents receive accurate 3D updates over safe sockets.
+                </p>
+              </div>
+            )}
           </div>
 
           {/* Recipient summary display */}
@@ -336,9 +841,57 @@ export default function EmergencySubPage({
                   <span>{simulatedAudioStatus ? 'Recording 2x' : 'Initiating Audio'}</span>
                 </div>
               </div>
+              {sirenCountdown !== null && (
+                <div className="bg-amber-950/40 border border-amber-500/30 p-2.5 rounded-lg text-[10px] text-amber-400 font-mono flex items-center justify-between">
+                  <span className="flex items-center gap-1.5 font-bold animate-[pulse_1s_infinite]">
+                    <span className="w-1.5 h-1.5 rounded-full bg-amber-500 animate-ping inline-block" />
+                    Siren Countdown:
+                  </span>
+                  <span className="font-extrabold text-xs">{sirenCountdown}s DELAY</span>
+                </div>
+              )}
               {simulatedAudioStatus && (
                 <div className="text-[9px] text-slate-400 text-center font-mono">{simulatedAudioStatus}</div>
               )}
+            </div>
+          )}
+
+          {/* Live Voice Memo Capture Panel */}
+          {isRecording && (
+            <div id="live-voice-memo-panel" className="bg-purple-950/30 border border-purple-500/40 p-3.5 rounded-xl space-y-2.5">
+              <div className="flex items-center justify-between">
+                <div className="flex items-center gap-2 text-purple-400 text-xs font-black uppercase tracking-wider">
+                  <span className="relative flex h-2 w-2">
+                    <span className="animate-ping absolute inline-flex h-full w-full rounded-full bg-purple-400 opacity-75"></span>
+                    <span className="relative inline-flex rounded-full h-2 w-2 bg-purple-500"></span>
+                  </span>
+                  <Mic className="w-4 h-4 text-purple-400 animate-bounce" />
+                  <span>30s Secure Voice Memo Active</span>
+                </div>
+                <span className="text-[10px] bg-purple-900/50 text-purple-300 font-mono px-2 py-0.5 rounded-full font-bold">
+                  {recordingSeconds}s / 30s
+                </span>
+              </div>
+
+              {/* Simulated Waveform Visualizer */}
+              <div className="h-6 flex items-center justify-center gap-1 bg-slate-950 rounded-lg px-3 overflow-hidden border border-purple-900/20">
+                {[...Array(14)].map((_, i) => {
+                  const randomHeight = isRecording 
+                    ? Math.max(15, Math.floor(Math.sin((recordingSeconds * 2.5) + i) * 15 + 20)) 
+                    : 4;
+                  return (
+                    <div 
+                      key={i} 
+                      className="w-1 bg-purple-500 rounded-full transition-all duration-350"
+                      style={{ height: `${randomHeight}%` }}
+                    />
+                  );
+                })}
+              </div>
+
+              <div className="text-[8.5px] text-zinc-400 flex items-center gap-1 font-mono justify-center">
+                <span>🔴 Recording live environment context for safety dispatch</span>
+              </div>
             </div>
           )}
         </div>
