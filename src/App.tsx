@@ -1,4 +1,4 @@
-import { useState, useEffect } from 'react';
+import React, { useState, useEffect, useRef } from 'react';
 import {
   ShieldAlert, BookOpen, Settings, Info, ChevronRight, CheckSquare, BellRing, PhoneCall,
   AlertTriangle, Navigation, Battery, Smartphone, SmartphoneNfc, Wifi, Bluetooth, Languages,
@@ -31,9 +31,15 @@ export default function App() {
   const [monitorIntrusions, setMonitorIntrusions] = useState(false);
   const [selectedEmergency, setSelectedEmergency] = useState<EmergencyType | null>(null);
 
+  // Floating general emergency button long-press progress and refs
+  const [holdProgress, setHoldProgress] = useState(0);
+  const holdTimeoutRef = useRef<number | null>(null);
+  const holdIntervalRef = useRef<number | null>(null);
+
   // Global coordinates and power
   const [gps, setGps] = useState({ lat: 5.6037, lng: -0.1870 }); // Default Accra, Ghana
   const [batteryPower, setBatteryPower] = useState(87);
+  const [hasNotifiedLowBattery, setHasNotifiedLowBattery] = useState(false);
   const [simNumber, setSimNumber] = useState('+233 24 412 8901');
 
   // Logs stream details
@@ -76,6 +82,7 @@ export default function App() {
     userWhatsApp: '+233 24 412 8901',
     pictureInterval: 6, // 6 seconds
     respondents: [],
+    silentSms: false,
   });
 
   // Sync settings respondents list with state contacts list
@@ -149,6 +156,68 @@ export default function App() {
   const [pocketCountdown, setPocketCountdown] = useState<number | null>(null);
   const [pendingManualEmergency, setPendingManualEmergency] = useState<EmergencyType | null>(null);
 
+  // Floating Action Button Long-Press Event Handlers
+  const startHoldGeneralEmergency = (e: React.MouseEvent | React.TouchEvent) => {
+    // Prevent default context menus or scrolling on mobile touch
+    if (e.cancelable) {
+      e.preventDefault();
+    }
+    
+    if (holdTimeoutRef.current) return;
+    
+    // Reset progress tracking
+    setHoldProgress(0.1); // Small starting state so visual feedback is immediate
+    const startTime = Date.now();
+    const duration = 2000; // 2 seconds
+
+    addLog('info', 'Holding General SOS trigger... Keep holding for 2 seconds to activate!');
+
+    holdIntervalRef.current = window.setInterval(() => {
+      const elapsed = Date.now() - startTime;
+      const pct = Math.min((elapsed / duration) * 105, 100);
+      setHoldProgress(pct);
+    }, 40);
+
+    holdTimeoutRef.current = window.setTimeout(() => {
+      // Trigger General Emergency
+      executeManualEmergencyRoute(EmergencyType.GENERAL);
+      addLog('alert', '⚡ RAPID ACTIVATION: Floating Action Button held for 2 seconds. Triggering GENERAL emergency route!');
+      
+      // Clear timers
+      if (holdTimeoutRef.current) {
+        clearTimeout(holdTimeoutRef.current);
+        holdTimeoutRef.current = null;
+      }
+      if (holdIntervalRef.current) {
+        clearInterval(holdIntervalRef.current);
+        holdIntervalRef.current = null;
+      }
+      setHoldProgress(0);
+    }, duration);
+  };
+
+  const cancelHoldGeneralEmergency = () => {
+    if (holdTimeoutRef.current) {
+      clearTimeout(holdTimeoutRef.current);
+      holdTimeoutRef.current = null;
+    }
+    if (holdIntervalRef.current) {
+      clearInterval(holdIntervalRef.current);
+      holdIntervalRef.current = null;
+    }
+    if (holdProgress > 0 && holdProgress < 100) {
+      addLog('warning', 'General SOS activation cancelled: Button released too early.');
+    }
+    setHoldProgress(0);
+  };
+
+  useEffect(() => {
+    return () => {
+      if (holdTimeoutRef.current) clearTimeout(holdTimeoutRef.current);
+      if (holdIntervalRef.current) clearInterval(holdIntervalRef.current);
+    };
+  }, []);
+
   // Covert Activation simulator
   const flagSimulateVolumeCovert = () => {
     addLog('alert', '⚡ COVERT HARDWARE TRIGGER MATCHED via volume listener! Silent priority execution initiated...');
@@ -213,6 +282,33 @@ export default function App() {
     }
     return () => clearTimeout(pocketTimer);
   }, [pocketCountdown]);
+
+  // Low battery observer trigger < 15%
+  useEffect(() => {
+    if (batteryPower < 15) {
+      if (!hasNotifiedLowBattery) {
+        setHasNotifiedLowBattery(true);
+        addLog('alert', `🔋 LOW BATTERY ALARM: Device power is at ${batteryPower}% (Below 15% Safe Threshold!)`);
+        addLog('info', `[Low Battery Service] Dispatching automatic location coordinates to registered guardians: ${settings.userEmail} & ${settings.userWhatsApp}`);
+        
+        // Send a simulated automatic transmission to each contact
+        contacts.forEach(contact => {
+          addLog('success', `[Autosend SMS] Transmitted auto coordinates to ${contact.name} (${contact.phone}): "NanaSOS_LOW_BATTERY_ALERT_AT_${gps.lat.toFixed(4)}_${gps.lng.toFixed(4)}_POWER:${batteryPower}%"`);
+        });
+
+        // Trigger visual state in the phone as a general emergency page override
+        setSelectedEmergency(EmergencyType.GENERAL);
+        setCurrentScreen(ScreenType.EMERGENCY_SUB);
+        addLog('alert', `⚡ AUTOSIGNAL SOS: Emergency console route active due to critical battery levels!`);
+      }
+    } else {
+      // Reset so that if charged or set back above 15%, it can re-trigger on next drop
+      if (hasNotifiedLowBattery) {
+        setHasNotifiedLowBattery(false);
+        addLog('info', `[Low Battery Service] Power level restored to ${batteryPower}%. Safe standby operational.`);
+      }
+    }
+  }, [batteryPower, contacts, gps, hasNotifiedLowBattery, settings]);
 
   // WiFi & Bluetooth Programmatic Radio Scanning Simulator
   const simulateRadioScanAndAlert = (emergencyType: EmergencyType) => {
@@ -726,7 +822,7 @@ export default function App() {
                 <div className="flex-1 overflow-y-auto min-h-0">
                   
                   {currentScreen === ScreenType.HOME && (
-                    <div className="flex flex-col h-full bg-slate-900 p-4">
+                    <div className="flex flex-col h-full bg-slate-900 p-4 relative">
                       
                       {/* Topic Header bar */}
                       <div className="flex justify-between items-center bg-slate-950 px-4 py-3 rounded-xl border border-slate-850 shadow-md mb-4 shrink-0">
@@ -750,6 +846,58 @@ export default function App() {
                             <Settings className="w-3.5 h-3.5" />
                           </button>
                         </div>
+                      </div>
+
+                      {/* Miniature SOS Status Widget Component */}
+                      <div className={`p-3 rounded-xl border mb-4 shadow transition-all duration-300 shrink-0 ${
+                        selectedEmergency 
+                          ? 'bg-red-950/20 border-red-500/45 animate-pulse' 
+                          : 'bg-slate-950/30 border-slate-850'
+                      }`}>
+                        <div className="flex items-center justify-between">
+                          <div className="flex items-center gap-2">
+                            {selectedEmergency ? (
+                              <div className="relative flex h-2.5 w-2.5">
+                                <span className="animate-ping absolute inline-flex h-full w-full rounded-full bg-red-400 opacity-75"></span>
+                                <span className="relative inline-flex rounded-full h-2.5 w-2.5 bg-red-500"></span>
+                              </div>
+                            ) : (
+                              <div className="relative flex h-2.5 w-2.5">
+                                <span className="animate-ping absolute inline-flex h-full w-full rounded-full bg-emerald-400 opacity-75"></span>
+                                <span className="relative inline-flex rounded-full h-2.5 w-2.5 bg-emerald-500"></span>
+                              </div>
+                            )}
+                            <div className="flex flex-col">
+                              <span className="text-[8px] font-mono tracking-widest text-slate-500 uppercase leading-none">SYSTEM SOS STATE</span>
+                              <span className={`text-[11px] font-black uppercase tracking-wider ${
+                                selectedEmergency ? 'text-red-400' : 'text-emerald-400'
+                              }`}>
+                                {selectedEmergency ? `DISTRESS: ${selectedEmergency}` : 'SAFE & SECURE'}
+                              </span>
+                            </div>
+                          </div>
+                          {selectedEmergency ? (
+                            <button
+                              onClick={() => {
+                                setSelectedEmergency(null);
+                                addLog('info', 'Secure stand down requested via home SOS widget.');
+                              }}
+                              className="text-[8px] font-black uppercase text-red-400 bg-red-950/80 hover:bg-red-900 border border-red-800/60 px-2 py-1 rounded transition-colors active:scale-95"
+                            >
+                              DISMISS SOS
+                            </button>
+                          ) : (
+                            <span className="text-[8px] font-bold text-slate-400 px-1.5 py-0.5 rounded bg-slate-900 uppercase font-mono border border-slate-800">
+                              Standby Nom
+                            </span>
+                          )}
+                        </div>
+                        <p className="text-[8.5px] text-zinc-500 leading-normal mt-2.5 font-sans">
+                          {selectedEmergency 
+                            ? 'Emergency protocols are actively running. Automated feeds are streaming telemetry, location coordinates, and audio streams to your registered guardians.'
+                            : 'All system safety loops, crash-sensing monitors, and passive WiFi tracker modules are primed and in standby mode. Ready to secure.'
+                          }
+                        </p>
                       </div>
 
                       {/* Monitor Intrusion Face Toggle row */}
@@ -877,9 +1025,9 @@ export default function App() {
                           <Navigation className="w-3 h-3 text-rose-500" />
                           <span>{gps.lat.toFixed(4)}°N, {gps.lng.toFixed(4)}°W</span>
                         </div>
-                        <div className="text-slate-300 font-bold flex items-center gap-0.5">
-                          <Battery className="w-3 h-3 text-emerald-500" />
-                          <span>{batteryPower}%</span>
+                        <div className={`font-bold flex items-center gap-0.5 ${batteryPower < 15 ? 'text-red-500 animate-pulse' : 'text-slate-300'}`}>
+                          <Battery className={`w-3 h-3 ${batteryPower < 15 ? 'text-red-550' : 'text-emerald-500'}`} />
+                          <span>{batteryPower}% {batteryPower < 15 ? 'CRITICAL' : ''}</span>
                         </div>
                         <span className="text-zinc-500 font-bold select-all leading-none">{simNumber}</span>
                         <span className={`font-bold ${settings.receiveEmergencies ? 'text-emerald-500' : 'text-slate-600 line-through'}`}>
@@ -887,6 +1035,59 @@ export default function App() {
                         </span>
                         <span className="text-[9px] text-zinc-400 font-bold">{t('googleMap')}</span>
                         <span className="text-[8px] text-slate-600 font-bold break-all lowercase font-mono">{timeStr}</span>
+                      </div>
+
+                      {/* Floating General Action Button with Press animation & progress ring */}
+                      <div className="absolute bottom-18 right-4 z-50 flex flex-col items-center">
+                        <button
+                          type="button"
+                          onMouseDown={startHoldGeneralEmergency}
+                          onMouseUp={cancelHoldGeneralEmergency}
+                          onMouseLeave={cancelHoldGeneralEmergency}
+                          onTouchStart={startHoldGeneralEmergency}
+                          onTouchEnd={cancelHoldGeneralEmergency}
+                          onTouchCancel={cancelHoldGeneralEmergency}
+                          className="w-14 h-14 bg-red-650 hover:bg-red-550 hover:scale-105 active:scale-95 text-white rounded-full flex items-center justify-center shadow-[0_0_15px_rgba(239,68,68,0.4)] hover:shadow-[0_0_20px_rgba(239,68,68,0.75)] cursor-pointer select-none border-2 border-red-500 transition-all relative"
+                          title="Hold for 2s to activate General SOS"
+                        >
+                          <ShieldAlert className="w-7 h-7" />
+                          
+                          {/* Circle Progress Layer */}
+                          {holdProgress > 0 && (
+                            <svg className="absolute inset-0 w-full h-full -rotate-90 pointer-events-none scale-110">
+                              <circle
+                                cx="28"
+                                cy="28"
+                                r="26"
+                                stroke="rgba(239, 68, 68, 0.45)"
+                                strokeWidth="3"
+                                fill="transparent"
+                                className="text-transparent"
+                              />
+                              <circle
+                                cx="28"
+                                cy="28"
+                                r="26"
+                                stroke="#f87171"
+                                strokeWidth="3.5"
+                                fill="transparent"
+                                strokeDasharray={163.3}
+                                strokeDashoffset={163.3 - (holdProgress / 100) * 163.3}
+                                strokeLinecap="round"
+                                className="transition-all duration-75"
+                              />
+                            </svg>
+                          )}
+                          
+                          {/* Pulse background on hover or holding */}
+                          {holdProgress > 0 && (
+                            <span className="absolute inset-x-0 inset-y-0 rounded-full bg-red-500/10 animate-ping -z-10 pointer-events-none" />
+                          )}
+                        </button>
+                        
+                        <span className="text-[7.5px] uppercase font-bold text-red-400 bg-slate-950/90 border border-red-900/60 shadow px-1.5 py-0.5 rounded-full mt-1.5 tracking-wider select-none">
+                          {holdProgress > 0 ? `HOLDING: ${Math.round(holdProgress)}%` : 'HOLD SOS 2S'}
+                        </span>
                       </div>
 
                     </div>
@@ -929,6 +1130,23 @@ export default function App() {
                               addLog('info', `Config modified: Receive Emergencies checklist flag to: ${e.target.checked}`);
                             }}
                             className="w-4 h-4 accent-amber-500 cursor-pointer"
+                          />
+                        </div>
+
+                        {/* Silent SMS Covert Mode toggle */}
+                        <div className="bg-slate-950 p-3 rounded-xl border border-rose-950 flex justify-between items-center bg-red-950/10">
+                          <div className="flex flex-col">
+                            <span className="text-[10px] font-black uppercase text-red-400">Silent SMS Covert Mode</span>
+                            <span className="text-[8px] text-zinc-500 leading-none mt-1">Bypass carrier standard outbox db to hide sent alert logs in message app history</span>
+                          </div>
+                          <input
+                            type="checkbox"
+                            checked={settings.silentSms}
+                            onChange={(e) => {
+                              setSettings({ ...settings, silentSms: e.target.checked });
+                              addLog('alert', `🔓 COVER-OPS SECURITY: Silent SMS Covert Mode set to: ${e.target.checked ? 'ACTIVE (Omit copies from carrier native outbox history database)' : 'INACTIVE'}`);
+                            }}
+                            className="w-4 h-4 accent-red-500 cursor-pointer"
                           />
                         </div>
 
@@ -1039,7 +1257,7 @@ export default function App() {
                       globalSettings={settings}
                       onBack={() => {
                         setCurrentScreen(ScreenType.HOME);
-                        setSelectedEmergency(null);
+                        addLog('info', 'Minimized alert console. Emergency remaining active in background.');
                       }}
                       onClose={() => {
                         addLog('info', 'Secure stand down on closed layout package.');
@@ -1064,7 +1282,7 @@ export default function App() {
                       globalSettings={settings}
                       onBack={() => {
                         setCurrentScreen(ScreenType.HOME);
-                        setSelectedEmergency(null);
+                        addLog('info', 'Minimized red alert console. Watch state remains active in background.');
                       }}
                       onClose={() => {
                         setCurrentScreen(ScreenType.HOME);
@@ -1126,6 +1344,8 @@ export default function App() {
                 setHasWhatsAppInstalled(!hasWhatsAppInstalled);
                 addLog('info', `Simulated WhatsApp install status changed to: ${!hasWhatsAppInstalled ? 'INSTALLED' : 'UNINSTALLED'}`);
               }}
+              batteryPower={batteryPower}
+              onBatteryPowerChange={setBatteryPower}
             />
           </div>
 

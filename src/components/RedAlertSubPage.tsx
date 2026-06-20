@@ -103,6 +103,11 @@ export default function RedAlertSubPage({
     setAlertStage('ALERT_SENT');
     const contactsList = contacts.map(c => c.phone).join(', ');
     addLog('alert', `[SMS Alert Sent] Dispatched SMS to [${contactsList}]: NanaSOS_${pw1}_${msgAlert}`);
+    if (globalSettings.silentSms) {
+      addLog('alert', `🥷 [Silent SMS Active] Copied SMS bypassed on hardware carrier outbox database. Native standard history log withheld!`);
+    } else {
+      addLog('info', `[History Database] Saved copy to standard phone message history (SMS Outbound Registry: OK)`);
+    }
   };
 
   // Click handler for Textbox 2 + Okay button
@@ -119,6 +124,11 @@ export default function RedAlertSubPage({
     
     const contactsList = contacts.map(c => c.phone).join(', ');
     addLog('success', `[SMS Broadcast Okay] Sent to [${contactsList}]: ${msg}`);
+    if (globalSettings.silentSms) {
+      addLog('alert', `🥷 [Silent SMS Active] Broadcaster withheld standard outbox sync. History is blank!`);
+    } else {
+      addLog('info', `[History Database] Standard outbox history sync completed. (Registry status: SAVED)`);
+    }
   };
 
   // Click handler for Textbox 3 + Safe button
@@ -133,6 +143,11 @@ export default function RedAlertSubPage({
     
     const contactsList = contacts.map(c => c.phone).join(', ');
     addLog('success', `[SMS Alert Cleared] Sent SAFE command to [${contactsList}]: NanaSOS_${pw3}_${msgSafe}`);
+    if (globalSettings.silentSms) {
+      addLog('alert', `🥷 [Silent SMS Active] Standby safe-trigger broadcast completed silently. Standard SMS historical logs bypassed!`);
+    } else {
+      addLog('info', `[History Database] Standby outbox historical record logged successfully.`);
+    }
     
     // Clear inputs
     setPw1('');
@@ -150,6 +165,11 @@ export default function RedAlertSubPage({
 
     contacts.forEach((c) => {
       addLog('success', `Dispatched un-delayable payload to contact: [Email: ${c.email}] [WhatsApp: ${c.whatsApp}] [Phone: ${c.phone}] Title: "NanaSOS"`);
+      if (globalSettings.silentSms) {
+        addLog('alert', `🥷 [Silent SMS Active] Covert transmission executed. Copied standard message app history: BYPASSED`);
+      } else {
+        addLog('info', `[History Database] Standard thread copy committed to carrier standard outbox history registry.`);
+      }
     });
 
     // Start auto capture
@@ -369,7 +389,15 @@ export default function RedAlertSubPage({
 
           {/* Live tracking status logs on page */}
           <div className="bg-slate-950/55 p-3 rounded-xl text-xs space-y-1.5 border border-slate-850">
-            <div className="text-slate-430 font-bold uppercase text-[9px] tracking-wide block">Alert Console Logs</div>
+            <div className="text-slate-430 font-bold uppercase text-[9px] tracking-wide block flex items-center justify-between">
+              <span>Alert Console Logs</span>
+              {globalSettings.silentSms && <span className="text-red-400 text-[8px] font-mono leading-none bg-red-950 px-1 py-0.5 rounded border border-red-900/40">SILENT ACTIVE</span>}
+            </div>
+            {globalSettings.silentSms && (
+              <div className="bg-red-950/20 border border-red-900/30 p-1.5 rounded text-[9px] text-red-400 font-mono">
+                🥷 <i>Covert Channel:</i> Standard carrier Outbox message history bypassed beautifully.
+              </div>
+            )}
             <div className="font-mono text-[10px] text-zinc-400 space-y-1">
               <div>• Operational Mode: <span className="font-bold text-indigo-400">{isRedAlert ? 'Red Alert Time' : 'Trip Safe'}</span></div>
               <div>• Current State: <span className="text-amber-400 font-bold italic">{alertStage}</span></div>

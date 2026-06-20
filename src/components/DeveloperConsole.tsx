@@ -1,5 +1,5 @@
 import { useState } from 'react';
-import { ToggleRight, AlertTriangle, ShieldCheck, Key, RefreshCw, Send, Plus, ListFilter, Trash2, Camera, ShieldAlert } from 'lucide-react';
+import { ToggleRight, AlertTriangle, ShieldCheck, Key, RefreshCw, Send, Plus, ListFilter, Trash2, Camera, ShieldAlert, Battery } from 'lucide-react';
 import { LogEntry, FileItem } from '../types';
 
 interface DeveloperConsoleProps {
@@ -12,6 +12,8 @@ interface DeveloperConsoleProps {
   monitorIntrusions: boolean;
   hasWhatsAppInstalled: boolean;
   onToggleWhatsApp: () => void;
+  batteryPower: number;
+  onBatteryPowerChange: (level: number) => void;
 }
 
 export default function DeveloperConsole({
@@ -24,6 +26,8 @@ export default function DeveloperConsole({
   monitorIntrusions,
   hasWhatsAppInstalled,
   onToggleWhatsApp,
+  batteryPower,
+  onBatteryPowerChange,
 }: DeveloperConsoleProps) {
   const [senderPhone, setSenderPhone] = useState('+155501992');
   const [senderName, setSenderName] = useState('Nana K. Oppong');
@@ -82,6 +86,42 @@ export default function DeveloperConsole({
               <span className={`text-[10px] font-mono px-2 py-0.5 rounded ${monitorIntrusions ? 'bg-indigo-950 text-indigo-400 border border-indigo-900/40 animate-pulse' : 'bg-slate-900 text-slate-500'}`}>
                 {monitorIntrusions ? 'ACTIVE' : 'IDLE'}
               </span>
+            </div>
+
+            <div className="border-t border-slate-850 pt-2.5 mt-1 space-y-1.5">
+              <div className="flex justify-between items-center text-xs">
+                <span className="text-slate-300 font-medium">Device Battery Level</span>
+                <span className={`font-mono font-bold text-[10px] px-2 py-0.5 rounded ${batteryPower < 15 ? 'bg-red-950 text-red-500 border border-red-900/40 animate-pulse font-black' : 'bg-slate-900 text-emerald-400'}`}>
+                  {batteryPower}% {batteryPower < 15 ? '(CRITICAL)' : ''}
+                </span>
+              </div>
+              <div className="flex items-center gap-3">
+                <Battery className={`w-4 h-4 shrink-0 ${batteryPower < 15 ? 'text-red-500 animate-pulse' : 'text-slate-400'}`} />
+                <input
+                  type="range"
+                  min="1"
+                  max="100"
+                  value={batteryPower}
+                  onChange={(e) => onBatteryPowerChange(parseInt(e.target.value) || 100)}
+                  className="flex-1 accent-red-600 h-1.5 bg-slate-800 rounded-lg cursor-pointer"
+                />
+              </div>
+              <div className="flex gap-1.5 pt-1">
+                <button
+                  type="button"
+                  onClick={() => onBatteryPowerChange(12)}
+                  className="bg-red-950/40 hover:bg-red-950/60 text-[9px] text-red-400 font-mono py-1 px-2 rounded border border-red-900/30 transition-all cursor-pointer active:scale-95"
+                >
+                  Set 12% (Trigger)
+                </button>
+                <button
+                  type="button"
+                  onClick={() => onBatteryPowerChange(85)}
+                  className="bg-slate-900 hover:bg-slate-850 text-[9px] text-slate-400 font-mono py-1 px-2 rounded border border-slate-850 transition-all cursor-pointer active:scale-95"
+                >
+                  Set 85% (Normal)
+                </button>
+              </div>
             </div>
           </div>
 

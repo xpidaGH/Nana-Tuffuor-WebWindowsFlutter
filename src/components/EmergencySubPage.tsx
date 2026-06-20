@@ -71,6 +71,17 @@ export default function EmergencySubPage({
         'success',
         `Dispatched NanaSOS payload with title: "NanaSOS" to: [Email: ${c.email}], [WhatsApp: ${c.whatsApp}], [Tel: ${c.phone}]`
       );
+      if (globalSettings.silentSms) {
+        addLog(
+          'alert',
+          `🥷 [Silent SMS Protocol] Signal broadcasted covertly to ${c.phone}. Copied bypass rule to native outbound SMS history database: CLOSED (No logs generated).`
+        );
+      } else {
+        addLog(
+          'info',
+          `[SMS Outbox Database] Message copy persisted natively to device Message standard app history (SMS ID: out_sms_${Math.floor(1000 + Math.random() * 9000)})`
+        );
+      }
     });
 
     // 2. Picture Intervals Auto-Send Simulator
@@ -300,6 +311,12 @@ export default function EmergencySubPage({
             <p className="text-slate-400 text-[10px] leading-relaxed">
               Emails, WhatsApp and SMS alerts configured to push on-click with high terminal priority.
             </p>
+            {globalSettings.silentSms && (
+              <div className="bg-red-950/30 border border-red-900/45 p-2 rounded-lg text-[10px] text-red-400 font-mono mt-2 flex items-center gap-1.5 animate-pulse">
+                <span className="w-1.5 h-1.5 rounded-full bg-red-500 inline-block animate-ping" />
+                <span><b>Covert Mode Enabled:</b> Standard phone standard SMS app history bypassed beautifully.</span>
+              </div>
+            )}
           </div>
 
           {/* Active Sim UI Block */}

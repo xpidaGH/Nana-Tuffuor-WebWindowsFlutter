@@ -29,6 +29,7 @@ export interface GeneralSettings {
   userWhatsApp: string;
   pictureInterval: number; // in seconds
   respondents: Contact[];
+  silentSms: boolean;
 }
 
 export interface FileItem {
