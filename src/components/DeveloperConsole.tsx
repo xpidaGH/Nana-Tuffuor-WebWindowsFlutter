@@ -1,5 +1,5 @@
 import { useState } from 'react';
-import { ToggleRight, AlertTriangle, ShieldCheck, Key, RefreshCw, Send, Plus, ListFilter, Trash2, Camera, ShieldAlert, Battery } from 'lucide-react';
+import { ToggleRight, AlertTriangle, ShieldCheck, Key, RefreshCw, Send, Plus, ListFilter, Trash2, Camera, ShieldAlert, Battery, Download } from 'lucide-react';
 import { LogEntry, FileItem } from '../types';
 
 interface DeveloperConsoleProps {
@@ -15,6 +15,7 @@ interface DeveloperConsoleProps {
   batteryPower: number;
   onBatteryPowerChange: (level: number) => void;
   onSimulateIdleLock: () => void;
+  onAddLog?: (type: 'info' | 'success' | 'warning' | 'alert', message: string) => void;
 }
 
 export default function DeveloperConsole({
@@ -30,6 +31,7 @@ export default function DeveloperConsole({
   batteryPower,
   onBatteryPowerChange,
   onSimulateIdleLock,
+  onAddLog,
 }: DeveloperConsoleProps) {
   const [senderPhone, setSenderPhone] = useState('+155501992');
   const [senderName, setSenderName] = useState('Nana K. Oppong');
@@ -37,6 +39,46 @@ export default function DeveloperConsole({
   
   const [customPhone, setCustomPhone] = useState('+155502441');
   const [customFileMsg, setCustomFileMsg] = useState('NanaSOS_DEV031_LAT:37.7749_LNG:-122.4194_BAT:92%_SIM-VODAFONE_FIRE_EMERGENCY');
+
+  const handleExportCSV = () => {
+    if (logs.length === 0) return;
+
+    const escapeCSV = (val: string) => {
+      if (val === undefined || val === null) return '';
+      const str = String(val);
+      if (str.includes(',') || str.includes('"') || str.includes('\n') || str.includes('\r')) {
+        return `"${str.replace(/"/g, '""')}"`;
+      }
+      return str;
+    };
+
+    const headers = ['ID', 'Timestamp', 'Type', 'Message'];
+    const csvRows = [
+      headers.join(','),
+      ...logs.map(log => [
+        escapeCSV(log.id),
+        escapeCSV(log.timestamp),
+        escapeCSV(log.type),
+        escapeCSV(log.message)
+      ].join(','))
+    ];
+    
+    const csvContent = csvRows.join('\n');
+    const blob = new Blob([csvContent], { type: 'text/csv;charset=utf-8;' });
+    const url = URL.createObjectURL(blob);
+    const link = document.createElement('a');
+    const filename = `nanasos_telemetry_logs_${new Date().toISOString().slice(0, 10)}.csv`;
+    link.setAttribute('href', url);
+    link.setAttribute('download', filename);
+    link.style.visibility = 'hidden';
+    document.body.appendChild(link);
+    link.click();
+    document.body.removeChild(link);
+    
+    if (onAddLog) {
+      onAddLog('success', `📥 Log collection compiled and exported successfully to user device as CSV: "${filename}"`);
+    }
+  };
 
   return (
     <div className="bg-slate-900 border border-slate-800 rounded-2xl p-4 flex flex-col h-full font-sans shadow-xl">
@@ -49,12 +91,23 @@ export default function DeveloperConsole({
           </h2>
           <p className="text-[10px] text-slate-500 mt-1">Simulate sensor parameters, physical triggers and incoming signals</p>
         </div>
-        <button
-          onClick={onClearLogs}
-          className="text-[9px] font-bold text-slate-400 hover:text-slate-200 border border-slate-800 hover:border-slate-700 bg-slate-950 px-2.5 py-1.5 rounded transition-all"
-        >
-          Clear Outputs
-        </button>
+        <div className="flex items-center gap-2">
+          <button
+            onClick={handleExportCSV}
+            disabled={logs.length === 0}
+            className="text-[9px] font-bold text-teal-400 hover:text-teal-200 border border-teal-900/40 hover:border-teal-700 disabled:opacity-40 disabled:hover:text-teal-400 disabled:hover:border-teal-900/40 bg-slate-950 px-2.5 py-1.5 rounded flex items-center gap-1.5 transition-all cursor-pointer disabled:pointer-events-none"
+            title="Export telemetry logs as a CSV file to your device"
+          >
+            <Download className="w-3 h-3 text-teal-400 animate-bounce" />
+            <span>Export CSV</span>
+          </button>
+          <button
+            onClick={onClearLogs}
+            className="text-[9px] font-bold text-slate-400 hover:text-slate-200 border border-slate-800 hover:border-slate-700 bg-slate-950 px-2.5 py-1.5 rounded transition-all cursor-pointer"
+          >
+            Clear Outputs
+          </button>
+        </div>
       </div>
 
       <div className="grid grid-cols-1 md:grid-cols-2 gap-4 flex-1 overflow-y-auto pr-1">

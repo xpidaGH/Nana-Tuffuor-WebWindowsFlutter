@@ -4,7 +4,8 @@ export interface Contact {
   phone: string;
   email: string;
   whatsApp: string;
-  group: 'Family' | 'Emergency Services' | 'Police' | 'Other';
+  group: string;
+  quickAction?: 'location' | 'call' | 'sms' | 'none';
 }
 
 export interface PredefinedMessages {
@@ -41,6 +42,16 @@ export interface GeneralSettings {
   silentGpsUpdates?: boolean;
   lockScreenTimeout?: boolean;
   autoSendSmsDuress?: boolean;
+  powerSaveScheduleEnabled?: boolean;
+  powerSaveScheduleStartHour?: number; // 0-23
+  powerSaveScheduleEndHour?: number; // 0-23
+  adaptiveDrainEnabled?: boolean;
+  adaptiveDrainGpsInterval?: number;
+  adaptiveDrainRadioThrottled?: boolean;
+  adaptiveDrainPrediction?: string;
+  adaptiveDrainTimeline?: string;
+  adaptiveDrainLastCalculated?: string;
+  sosStyle?: 'Pulsing Red' | 'Strobe White' | 'Silent Fade';
 }
 
 export interface FileItem {

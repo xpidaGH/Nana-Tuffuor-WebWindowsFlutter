@@ -1,5 +1,5 @@
 import { useState, useRef, useEffect } from 'react';
-import { ShieldCheck, BookOpen, Settings, CheckCircle, HelpCircle, XCircle, Users, Search, Plus, Trash2, Camera, Mic, Volume2, Share2, Copy, Check } from 'lucide-react';
+import { ShieldCheck, BookOpen, Settings, CheckCircle, HelpCircle, XCircle, Users, Search, Plus, Trash2, Camera, Mic, Volume2, Share2, Copy, Check, Edit2 } from 'lucide-react';
 import { EmergencyType, Contact, GeneralSettings, RecentAlert, FileItem } from '../types';
 
 interface EmergencySubPageProps {
@@ -21,6 +21,7 @@ interface EmergencySubPageProps {
   shareTimeLeft?: number;
   onGenerateLiveShare?: () => void;
   onAddFileToMemory?: (file: FileItem) => void;
+  onUpdateContacts?: (contacts: Contact[]) => void;
 }
 
 export default function EmergencySubPage({
@@ -42,6 +43,7 @@ export default function EmergencySubPage({
   shareTimeLeft,
   onGenerateLiveShare,
   onAddFileToMemory,
+  onUpdateContacts,
 }: EmergencySubPageProps) {
   // Local states for sub-page custom variables, overrides global settings if specified
   const [predefinedText, setPredefinedText] = useState(
@@ -56,6 +58,15 @@ export default function EmergencySubPage({
 
   const [activeTab, setActiveTab] = useState<'content' | 'help' | 'settings'>('content');
   const [contacts, setContacts] = useState<Contact[]>([...globalSettings.respondents]);
+  const [editingId, setEditingId] = useState<string | null>(null);
+  
+  // Sync changes back to parent
+  useEffect(() => {
+    if (onUpdateContacts) {
+      onUpdateContacts(contacts);
+    }
+  }, [contacts, onUpdateContacts]);
+
   const [searchQuery, setSearchQuery] = useState('');
   const [newContact, setNewContact] = useState<{
     name: string;
@@ -458,18 +469,37 @@ export default function EmergencySubPage({
 
   const addNewContactHandler = () => {
     if (!newContact.name || !newContact.phone) return;
-    const item: Contact = {
-      id: Math.random().toString(),
-      name: newContact.name,
-      phone: newContact.phone,
-      email: newContact.email,
-      whatsApp: newContact.whatsApp || newContact.phone,
-      group: newContact.group,
-    };
-    setContacts([...contacts, item]);
-    setNewContact({ name: '', phone: '', email: '', whatsApp: '', group: 'Family' });
-    setShowAddContact(false);
-    addLog('success', `Added new respondent contact: ${item.name} [Group: ${item.group}]`);
+    
+    if (editingId) {
+      // Edit existing
+      const updatedContacts = contacts.map(c => c.id === editingId ? {
+        ...c,
+        name: newContact.name,
+        phone: newContact.phone,
+        email: newContact.email,
+        whatsApp: newContact.whatsApp || newContact.phone,
+        group: newContact.group,
+      } : c);
+      setContacts(updatedContacts);
+      setEditingId(null);
+      setNewContact({ name: '', phone: '', email: '', whatsApp: '', group: 'Family' });
+      setShowAddContact(false);
+      addLog('success', `Updated respondent contact details for: "${newContact.name}"`);
+    } else {
+      // Add new
+      const item: Contact = {
+        id: Math.random().toString(),
+        name: newContact.name,
+        phone: newContact.phone,
+        email: newContact.email,
+        whatsApp: newContact.whatsApp || newContact.phone,
+        group: newContact.group,
+      };
+      setContacts([...contacts, item]);
+      setNewContact({ name: '', phone: '', email: '', whatsApp: '', group: 'Family' });
+      setShowAddContact(false);
+      addLog('success', `Added new respondent contact: ${item.name} [Group: ${item.group}]`);
+    }
   };
 
   const removeContact = (id: string) => {
@@ -558,8 +588,10 @@ export default function EmergencySubPage({
           </div>
 
           {showAddContact && (
-            <div className="bg-slate-900 p-3 rounded-lg border border-slate-700/60 space-y-2.5 text-xs">
-              <h4 className="font-semibold text-slate-200">New Contact details</h4>
+            <div className="bg-slate-900 p-3 rounded-lg border border-slate-700/60 space-y-2.5 text-xs text-left">
+              <h4 className="font-semibold text-slate-200">
+                {editingId ? 'Edit Contact details' : 'New Contact details'}
+              </h4>
               <div className="grid grid-cols-2 gap-2">
                 <input
                   type="text"
@@ -589,7 +621,7 @@ export default function EmergencySubPage({
                   onChange={(e) => setNewContact({ ...newContact, whatsApp: e.target.value })}
                   className="bg-slate-950 border border-slate-700 rounded p-1.5 text-white col-span-2"
                 />
-                <div className="col-span-2">
+                <div className="col-span-2 text-left">
                   <label className="text-[9px] uppercase font-bold text-slate-400 block mb-1">Group Category</label>
                   <select
                     value={newContact.group}
@@ -605,7 +637,11 @@ export default function EmergencySubPage({
               </div>
               <div className="flex justify-end gap-2">
                 <button
-                  onClick={() => setShowAddContact(false)}
+                  onClick={() => {
+                    setEditingId(null);
+                    setNewContact({ name: '', phone: '', email: '', whatsApp: '', group: 'Family' });
+                    setShowAddContact(false);
+                  }}
                   className="px-2 py-1 bg-slate-800 text-slate-400 rounded hover:bg-slate-700 text-[10px]"
                 >
                   Cancel
@@ -614,7 +650,7 @@ export default function EmergencySubPage({
                   onClick={addNewContactHandler}
                   className="px-3 py-1 bg-emerald-650 hover:bg-emerald-700 text-white font-bold rounded text-[10px]"
                 >
-                  Save
+                  {editingId ? 'Update' : 'Save'}
                 </button>
               </div>
             </div>
@@ -626,13 +662,13 @@ export default function EmergencySubPage({
               return (
                 <div
                   key={c.id}
-                  className={`border p-2 rounded-lg flex justify-between items-center text-[11px] transition-all ${
+                  className={`border p-2 rounded-lg flex justify-between items-center text-[11px] transition-all text-left ${
                     isActiveGroup 
                       ? 'bg-slate-900/60 border-slate-800' 
                       : 'bg-slate-955/20 border-slate-900/40 opacity-55'
                   }`}
                 >
-                  <div className="space-y-1 flex-1">
+                  <div className="space-y-1 flex-1 pr-1.5">
                     <div className="flex items-center gap-1.5 flex-wrap">
                       <span className="font-bold text-slate-200">{c.name}</span>
                       <span className={`text-[7px] font-black uppercase px-1 py-0.5 rounded leading-none ${
@@ -654,9 +690,28 @@ export default function EmergencySubPage({
                       <div>✉️ {c.email}</div>
                     </div>
                   </div>
-                  <button onClick={() => removeContact(c.id)} className="text-rose-500 hover:text-rose-400 p-1 flex-shrink-0">
-                    <Trash2 className="w-3.5 h-3.5" />
-                  </button>
+                  <div className="flex items-center gap-1 shrink-0">
+                    <button
+                      onClick={() => {
+                        setEditingId(c.id);
+                        setNewContact({
+                          name: c.name,
+                          phone: c.phone,
+                          email: c.email || '',
+                          whatsApp: c.whatsApp || '',
+                          group: c.group || 'Family'
+                        });
+                        setShowAddContact(true);
+                      }}
+                      className="text-teal-400 hover:text-teal-300 p-1 rounded hover:bg-slate-800"
+                      title="Edit details"
+                    >
+                      <Edit2 className="w-3.5 h-3.5" />
+                    </button>
+                    <button onClick={() => removeContact(c.id)} className="text-rose-500 hover:text-rose-400 p-1 rounded hover:bg-slate-800">
+                      <Trash2 className="w-3.5 h-3.5" />
+                    </button>
+                  </div>
                 </div>
               );
             })}

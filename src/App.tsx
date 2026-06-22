@@ -2,8 +2,23 @@ import React, { useState, useEffect, useRef } from 'react';
 import {
   ShieldAlert, BookOpen, Settings, Info, ChevronRight, CheckSquare, BellRing, PhoneCall,
   AlertTriangle, Navigation, Battery, Smartphone, SmartphoneNfc, Wifi, Bluetooth, Languages,
-  HelpCircle, VolumeX, RefreshCw, XCircle, Users, Check, ExternalLink, ShieldCheck, Camera, HelpCircle as HelpIcon
+  HelpCircle, VolumeX, RefreshCw, XCircle, Users, Check, ExternalLink, ShieldCheck, Camera, HelpCircle as HelpIcon,
+  Phone, PhoneOff, User, Music, Clock, Calendar, MicOff, Volume2, BarChart2, Activity, Plus, Trash2, Edit2, Search,
+  MoreVertical, Zap, Download
 } from 'lucide-react';
+import {
+  ResponsiveContainer,
+  BarChart,
+  Bar,
+  XAxis,
+  YAxis,
+  Tooltip,
+  Cell,
+  AreaChart,
+  Area,
+  LineChart,
+  Line
+} from 'recharts';
 import {
   Contact, PredefinedMessages, GeneralSettings, FileItem, DeviceMode, ScreenType, EmergencyType, LogEntry, RecentAlert
 } from './types';
@@ -53,12 +68,209 @@ export default function App() {
     ]);
   };
 
-  // Predefined contact list (pre-seeded to allow instant testing)
-  const [contacts, setContacts] = useState<Contact[]>([
-    { id: '1', name: 'Nana K. Oppong', phone: '+233244112233', email: 'oppong@grandrespond.org', whatsApp: '+233244111222', group: 'Family' },
-    { id: '2', name: 'Dr. Evelyn Mensah', phone: '+233204998877', email: 'mensah.evelyn@healthrescue.com', whatsApp: '+233204998877', group: 'Emergency Services' },
-    { id: '3', name: 'Inspector Arthur', phone: '+233271100223', email: 'arthur.crimesec@police.gov', whatsApp: '+233271100223', group: 'Police' },
-  ]);
+  // Predefined contact list with localStorage persistence
+  const [contacts, setContacts] = useState<Contact[]>(() => {
+    const saved = localStorage.getItem('nanasos_contacts_list');
+    if (saved) {
+      try {
+        return JSON.parse(saved);
+      } catch (e) {
+        // Fallback to default list below
+      }
+    }
+    return [
+      { id: '1', name: 'Nana K. Oppong', phone: '+233244112233', email: 'oppong@grandrespond.org', whatsApp: '+233244111222', group: 'Family', quickAction: 'location' },
+      { id: '2', name: 'Dr. Evelyn Mensah', phone: '+233204998877', email: 'mensah.evelyn@healthrescue.com', whatsApp: '+233204998877', group: 'Emergency Services', quickAction: 'call' },
+      { id: '3', name: 'Inspector Arthur', phone: '+233271100223', email: 'arthur.crimesec@police.gov', whatsApp: '+233271100223', group: 'Police', quickAction: 'sms' },
+    ];
+  });
+
+  useEffect(() => {
+    localStorage.setItem('nanasos_contacts_list', JSON.stringify(contacts));
+  }, [contacts]);
+
+  // Contact Form Popup dialog states
+  const [isContactModalOpen, setIsContactModalOpen] = useState(false);
+  const [editingContact, setEditingContact] = useState<Contact | null>(null);
+  const [contactFormName, setContactFormName] = useState('');
+  const [contactFormPhone, setContactFormPhone] = useState('');
+  const [contactFormEmail, setContactFormEmail] = useState('');
+  const [contactFormWhatsApp, setContactFormWhatsApp] = useState('');
+  const [contactFormGroup, setContactFormGroup] = useState<string>('Family');
+  const [customGroupInput, setCustomGroupInput] = useState('');
+  const [quickContactSearch, setQuickContactSearch] = useState('');
+  const [quickContactSortBy, setQuickContactSortBy] = useState<'none' | 'name' | 'group'>('none');
+  const [contactFormQuickAction, setContactFormQuickAction] = useState<'location' | 'call' | 'sms' | 'none'>('none');
+  const [activeQuickActionCardId, setActiveQuickActionCardId] = useState<string | null>(null);
+
+  const openAddContactModal = () => {
+    setEditingContact(null);
+    setContactFormName('');
+    setContactFormPhone('');
+    setContactFormEmail('');
+    setContactFormWhatsApp('');
+    setContactFormGroup('Family');
+    setCustomGroupInput('');
+    setContactFormQuickAction('none');
+    setIsContactModalOpen(true);
+  };
+
+  const openEditContactModal = (contact: Contact) => {
+    setEditingContact(contact);
+    setContactFormName(contact.name);
+    setContactFormPhone(contact.phone);
+    setContactFormEmail(contact.email || '');
+    setContactFormWhatsApp(contact.whatsApp || '');
+    setContactFormQuickAction(contact.quickAction || 'none');
+    
+    const defaults = ['Family', 'Emergency Services', 'Police', 'Other'];
+    if (defaults.includes(contact.group || '')) {
+      setContactFormGroup(contact.group || 'Family');
+      setCustomGroupInput('');
+    } else {
+      setContactFormGroup('__CUSTOM__');
+      setCustomGroupInput(contact.group || '');
+    }
+    
+    setIsContactModalOpen(true);
+  };
+
+  const handleSaveContact = () => {
+    if (!contactFormName.trim() || !contactFormPhone.trim()) {
+      alert('Contact Name and Phone number are required.');
+      return;
+    }
+
+    const finalGroup = contactFormGroup === '__CUSTOM__'
+      ? (customGroupInput.trim() || 'Other')
+      : contactFormGroup;
+
+    // Auto-enable newly created custom group in active settings list so it is immediately operational
+    if (finalGroup && settings.enabledGroups && !settings.enabledGroups.includes(finalGroup)) {
+      setSettings(prev => ({
+        ...prev,
+        enabledGroups: [...(prev.enabledGroups || []), finalGroup]
+      }));
+    }
+
+    if (editingContact) {
+      // Modify existing
+      setContacts(prev => prev.map(c => c.id === editingContact.id ? {
+        ...c,
+        name: contactFormName.trim(),
+        phone: contactFormPhone.trim(),
+        email: contactFormEmail.trim(),
+        whatsApp: contactFormWhatsApp.trim() || contactFormPhone.trim(),
+        group: finalGroup,
+        quickAction: contactFormQuickAction
+      } : c));
+      addLog('success', `👤 Emergency contact details updated: "${contactFormName}" under group "${finalGroup}"`);
+    } else {
+      // Create new
+      const newId = Math.random().toString(36).substring(2, 9);
+      const newContactItem: Contact = {
+        id: newId,
+        name: contactFormName.trim(),
+        phone: contactFormPhone.trim(),
+        email: contactFormEmail.trim() || 'covert@rescueops.net',
+        whatsApp: contactFormWhatsApp.trim() || contactFormPhone.trim(),
+        group: finalGroup,
+        quickAction: contactFormQuickAction
+      };
+      setContacts(prev => [...prev, newContactItem]);
+      addLog('success', `👤 Registered new emergency responder: "${contactFormName}" (${contactFormPhone}) under group "${finalGroup}" with quick action: ${getQuickActionLabel(contactFormQuickAction)}`);
+    }
+
+    setIsContactModalOpen(false);
+    setEditingContact(null);
+  };
+
+  const handleDeleteContact = (id: string, name: string) => {
+    setContacts(prev => prev.filter(c => c.id !== id));
+    addLog('warning', `👤 Contact "${name}" was deleted from registered responders.`);
+  };
+
+  const handleExportContactsCSV = () => {
+    if (contacts.length === 0) {
+      addLog('warning', `⚠️ Export cancelled: No emergency contacts are currently registered.`);
+      return;
+    }
+
+    const escapeCSV = (val: string) => {
+      if (val === undefined || val === null) return '';
+      const str = String(val);
+      if (str.includes(',') || str.includes('"') || str.includes('\n') || str.includes('\r')) {
+        return `"${str.replace(/"/g, '""')}"`;
+      }
+      return str;
+    };
+
+    const headers = ['ID', 'Name', 'Phone', 'Email', 'WhatsApp', 'Group', 'AssignedQuickAction'];
+    const csvRows = [
+      headers.join(','),
+      ...contacts.map(c => [
+        escapeCSV(c.id),
+        escapeCSV(c.name),
+        escapeCSV(c.phone),
+        escapeCSV(c.email || ''),
+        escapeCSV(c.whatsApp || ''),
+        escapeCSV(c.group || ''),
+        escapeCSV(c.quickAction || 'none')
+      ].join(','))
+    ];
+    
+    const csvContent = csvRows.join('\n');
+    const blob = new Blob([csvContent], { type: 'text/csv;charset=utf-8;' });
+    const url = URL.createObjectURL(blob);
+    const link = document.createElement('a');
+    const filename = `nanasos_contacts_backup_${new Date().toISOString().slice(0, 10)}.csv`;
+    link.setAttribute('href', url);
+    link.setAttribute('download', filename);
+    link.style.visibility = 'hidden';
+    document.body.appendChild(link);
+    link.click();
+    document.body.removeChild(link);
+    
+    addLog('success', `📥 Contacts backup compiled and exported successfully to user device: "${filename}"`);
+  };
+
+  const getQuickActionLabel = (action?: 'location' | 'call' | 'sms' | 'none') => {
+    switch (action) {
+      case 'location': return 'Send Live Location';
+      case 'call': return 'Call Secure Priority';
+      case 'sms': return 'Trigger Silent SMS';
+      default: return 'None';
+    }
+  };
+
+  const handleExecuteQuickAction = (contact: Contact) => {
+    const action = contact.quickAction || 'none';
+    if (action === 'none') {
+      addLog('info', `⚡ No Quick Action assigned to ${contact.name}. Open 'Edit Contact' to link one dynamically.`);
+      return;
+    }
+
+    if (action === 'location') {
+      addLog('success', `📡 [Telemetry Dispatch] Sharing real-time latitude & longitude coordinates with ${contact.name} (${contact.phone}) securely: "LAT: ${gps.lat.toFixed(5)}, LNG: ${gps.lng.toFixed(5)}"`);
+    } else if (action === 'call') {
+      addLog('success', `📞 [Priority Comm Link] Connecting encrypted voice carrier channel to ${contact.name} (${contact.phone}). Signal level optimal.`);
+    } else if (action === 'sms') {
+      const customMessage = settings.predefinedMessages.general || 'GENERAL SOS INCIDENT FIRED.';
+      addLog('alert', `💬 [Covert Dispatch] Carrier outbound SMS simulation transmitted silently to ${contact.name} (${contact.phone}): "${customMessage}"`);
+    }
+  };
+
+  const isPowerSaveScheduleActive = (): boolean => {
+    if (!settings.powerSaveScheduleEnabled) return false;
+    const currentHour = new Date().getHours();
+    const start = settings.powerSaveScheduleStartHour ?? 22;
+    const end = settings.powerSaveScheduleEndHour ?? 6;
+    if (start <= end) {
+      return currentHour >= start && currentHour < end;
+    } else {
+      return currentHour >= start || currentHour < end;
+    }
+  };
 
   // General app-wide responsive settings
   const [settings, setSettings] = useState<GeneralSettings>({
@@ -93,6 +305,16 @@ export default function App() {
     silentGpsUpdates: false,
     lockScreenTimeout: true,
     autoSendSmsDuress: false,
+    powerSaveScheduleEnabled: false,
+    powerSaveScheduleStartHour: 22,
+    powerSaveScheduleEndHour: 6,
+    adaptiveDrainEnabled: false,
+    adaptiveDrainGpsInterval: 45,
+    adaptiveDrainRadioThrottled: false,
+    adaptiveDrainPrediction: 'Awaiting first AI optimization telemetry...',
+    adaptiveDrainTimeline: 'N/A',
+    adaptiveDrainLastCalculated: '',
+    sosStyle: 'Pulsing Red',
   });
 
   // Sync settings respondents list with state contacts list
@@ -103,6 +325,49 @@ export default function App() {
       respondents: contacts,
     }));
   }, [contacts, deviceId]);
+
+  // Call server-side Gemini adaptive endpoint whenever power/activities shift
+  useEffect(() => {
+    if (!settings.adaptiveDrainEnabled) return;
+
+    const controller = new AbortController();
+    const runOptimization = async () => {
+      try {
+        const response = await fetch('/api/adaptive-drain/optimize', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            battery: batteryPower,
+            logs: logs.map(l => l.message),
+            isEmergency: !!selectedEmergency,
+            mode: deviceMode
+          }),
+          signal: controller.signal
+        });
+        if (!response.ok) throw new Error('Failed optimization response');
+        const data = await response.json();
+        
+        setSettings(prev => ({
+          ...prev,
+          adaptiveDrainGpsInterval: data.recommendedGpsInterval,
+          adaptiveDrainRadioThrottled: data.throttleRadio,
+          adaptiveDrainPrediction: data.analysis,
+          adaptiveDrainTimeline: data.exhaustionTimeline,
+          adaptiveDrainLastCalculated: new Date().toLocaleTimeString()
+        }));
+      } catch (err: any) {
+        if (err.name !== 'AbortError') {
+          console.error("Adaptive battery AI correlation error:", err);
+        }
+      }
+    };
+
+    const delay = setTimeout(runOptimization, 500);
+    return () => {
+      clearTimeout(delay);
+      controller.abort();
+    };
+  }, [settings.adaptiveDrainEnabled, batteryPower, selectedEmergency, deviceMode, logs.length]);
 
   // Directory Folders database structures
   const [folders, setFolders] = useState<FileItem[]>([
@@ -126,6 +391,249 @@ export default function App() {
   const [hasNotifiedShutdown, setHasNotifiedShutdown] = useState(false);
   const [isVibrating, setIsVibrating] = useState(false);
   const [isIdleLocked, setIsIdleLocked] = useState(false);
+
+  // Fake Call simulation state states & references
+  const [fakeCallerName, setFakeCallerName] = useState<string>('Safety Dispatcher');
+  const [fakeCallRingtone, setFakeCallRingtone] = useState<string>('Modern');
+  const [fakeCallSelectedSchedule, setFakeCallSelectedSchedule] = useState<string>('0');
+  const [fakeCallTimePickerTime, setFakeCallTimePickerTime] = useState<string>('');
+  const [fakeCallScheduledTime, setFakeCallScheduledTime] = useState<string>('');
+  const [isFakeCalling, setIsFakeCalling] = useState<boolean>(false);
+  const [fakeCallStage, setFakeCallStage] = useState<'ringing' | 'connected' | 'idle'>('idle');
+  const [activeCallDuration, setActiveCallDuration] = useState<number>(0);
+
+  const fakeCallAudioCtxRef = useRef<AudioContext | null>(null);
+  const fakeCallOscsRef = useRef<OscillatorNode[]>([]);
+  const fakeCallIntervalRef = useRef<any>(null);
+  const fakeCallTimerRef = useRef<any>(null);
+
+  const playFakeRingtoneAudio = (type: string) => {
+    try {
+      stopFakeRingtoneAudio();
+      if (type === 'Silent') {
+        addLog('info', '📳 [Ringtone Simulator] Silent mode chosen. Device pulsing vibrations and flashing visual indicator.');
+        return;
+      }
+      
+      const AudioContextClass = window.AudioContext || (window as any).webkitAudioContext;
+      const ctx = new AudioContextClass();
+      fakeCallAudioCtxRef.current = ctx;
+      
+      addLog('info', `🔔 [Ringtone Simulator] Pulsing audio ringer: "${type}" Ringtone style.`);
+      
+      const playRingCycle = () => {
+        const now = ctx.currentTime;
+        if (type === 'Modern') {
+          // Dual-tone chime
+          const osc1 = ctx.createOscillator();
+          const osc2 = ctx.createOscillator();
+          const gain = ctx.createGain();
+          
+          osc1.frequency.setValueAtTime(440, now);
+          osc2.frequency.setValueAtTime(480, now);
+          
+          gain.gain.setValueAtTime(0, now);
+          gain.gain.linearRampToValueAtTime(0.15, now + 0.1);
+          gain.gain.linearRampToValueAtTime(0.15, now + 1.2);
+          gain.gain.linearRampToValueAtTime(0, now + 1.5);
+          
+          osc1.connect(gain);
+          osc2.connect(gain);
+          gain.connect(ctx.destination);
+          
+          osc1.start(now);
+          osc2.start(now);
+          
+          osc1.stop(now + 1.6);
+          osc2.stop(now + 1.6);
+          
+          fakeCallOscsRef.current.push(osc1, osc2);
+        } else if (type === 'Classic') {
+          // Rapid retro ringer
+          const osc = ctx.createOscillator();
+          const gain = ctx.createGain();
+          osc.type = 'sawtooth';
+          osc.frequency.setValueAtTime(580, now);
+          
+          for (let t = 0; t < 1.4; t += 0.05) {
+            osc.frequency.setValueAtTime(t % 0.1 < 0.05 ? 620 : 540, now + t);
+          }
+          
+          gain.gain.setValueAtTime(0, now);
+          gain.gain.linearRampToValueAtTime(0.1, now + 0.05);
+          gain.gain.linearRampToValueAtTime(0.1, now + 1.2);
+          gain.gain.linearRampToValueAtTime(0, now + 1.4);
+          
+          osc.connect(gain);
+          gain.connect(ctx.destination);
+          
+          osc.start(now);
+          osc.stop(now + 1.4);
+          fakeCallOscsRef.current.push(osc);
+        } else if (type === 'Marimba') {
+          // Fast wood-block arpeggio
+          const notes = [392, 523, 659, 784, 1047]; // G major
+          const gain = ctx.createGain();
+          gain.gain.setValueAtTime(0.12, now);
+          gain.connect(ctx.destination);
+          
+          notes.forEach((freq, idx) => {
+            const osc = ctx.createOscillator();
+            osc.type = 'sine';
+            osc.frequency.setValueAtTime(freq, now + idx * 0.12);
+            
+            const oscGain = ctx.createGain();
+            oscGain.gain.setValueAtTime(0, now);
+            oscGain.gain.linearRampToValueAtTime(0.15, now + idx * 0.12 + 0.02);
+            oscGain.gain.exponentialRampToValueAtTime(0.001, now + idx * 0.12 + 0.25);
+            
+            osc.connect(oscGain);
+            oscGain.connect(gain);
+            
+            osc.start(now + idx * 0.12);
+            osc.stop(now + idx * 0.12 + 0.35);
+            fakeCallOscsRef.current.push(osc);
+          });
+        }
+      };
+      
+      playRingCycle();
+      fakeCallIntervalRef.current = setInterval(playRingCycle, 3000);
+    } catch (err) {
+      console.warn("Web Audio API warning:", err);
+    }
+  };
+
+  const stopFakeRingtoneAudio = () => {
+    if (fakeCallIntervalRef.current) {
+      clearInterval(fakeCallIntervalRef.current);
+      fakeCallIntervalRef.current = null;
+    }
+    if (fakeCallOscsRef.current) {
+      fakeCallOscsRef.current.forEach(osc => {
+        try { osc.stop(); } catch(e) {}
+      });
+      fakeCallOscsRef.current = [];
+    }
+    if (fakeCallAudioCtxRef.current) {
+      try { fakeCallAudioCtxRef.current.close(); } catch(e) {}
+      fakeCallAudioCtxRef.current = null;
+    }
+  };
+
+  const triggerFakeCall = (callerName: string) => {
+    setIsFakeCalling(true);
+    setFakeCallStage('ringing');
+    addLog('warning', `📞 [Incident Deterrent] Simulated Fake Call triggered! Caller Name: "${callerName}"`);
+    playFakeRingtoneAudio(fakeCallRingtone);
+  };
+
+  const handleScheduleDelay = (seconds: number, callerName: string) => {
+    if (fakeCallTimerRef.current) {
+      clearTimeout(fakeCallTimerRef.current);
+    }
+    addLog('info', `🕒 [Incident Deterrent] Scheduled simulated fake voice call from "${callerName}" in ${seconds} seconds.`);
+    fakeCallTimerRef.current = setTimeout(() => {
+      triggerFakeCall(callerName);
+    }, seconds * 1000);
+  };
+
+  // Clean up timers on unmount
+  useEffect(() => {
+    return () => {
+      if (fakeCallTimerRef.current) clearTimeout(fakeCallTimerRef.current);
+      stopFakeRingtoneAudio();
+    };
+  }, []);
+
+  // Duration timer update hook for Connected/Active call
+  useEffect(() => {
+    let intervalId: any = null;
+    if (isFakeCalling && fakeCallStage === 'connected') {
+      intervalId = setInterval(() => {
+        setActiveCallDuration(prev => prev + 1);
+      }, 1000);
+    } else {
+      setActiveCallDuration(0);
+    }
+    return () => {
+      if (intervalId) clearInterval(intervalId);
+    };
+  }, [isFakeCalling, fakeCallStage]);
+
+  // Observer checking for Scheduled Time matches
+  useEffect(() => {
+    if (!fakeCallScheduledTime) return;
+
+    const checkScheduledTimeHourMin = setInterval(() => {
+      const now = new Date();
+      const currHour = String(now.getHours()).padStart(2, '0');
+      const currMin = String(now.getMinutes()).padStart(2, '0');
+      const timeStr = `${currHour}:${currMin}`;
+
+      if (timeStr === fakeCallScheduledTime) {
+        triggerFakeCall(fakeCallerName || 'Safety Dispatcher');
+        setFakeCallScheduledTime(''); // Clear trigger
+      }
+    }, 2500);
+
+    return () => clearInterval(checkScheduledTimeHourMin);
+  }, [fakeCallScheduledTime, fakeCallerName, fakeCallRingtone]);
+
+  const formatDuration = (seconds: number) => {
+    const mins = Math.floor(seconds / 60);
+    const secs = seconds % 60;
+    return `${mins}:${secs.toString().padStart(2, '0')}`;
+  };
+
+  // Safe Walk timer states
+  const [safeWalkActive, setSafeWalkActive] = useState<boolean>(false);
+  const [safeWalkTotalTime, setSafeWalkTotalTime] = useState<number>(300); // 5 minutes standard default
+  const [safeWalkTimeRemaining, setSafeWalkTimeRemaining] = useState<number>(300);
+  const [safeWalkInputMinutes, setSafeWalkInputMinutes] = useState<string>('5');
+
+  // Safe Walk Timer Tick Hook
+  useEffect(() => {
+    let timerId: any = null;
+    if (safeWalkActive && safeWalkTimeRemaining > 0) {
+      timerId = setInterval(() => {
+        setSafeWalkTimeRemaining(prev => {
+          if (prev <= 1) {
+            clearInterval(timerId);
+            // Trigger automatic SOS alert!
+            setSafeWalkActive(false);
+            
+            // Add logs
+            addLog('alert', '🚨 [Safe Walk Alert] Walk/trip timer expired! Self safe-status check failed. Initiating automated emergency broadside.');
+            
+            // Dispatch/Broadside simulated to emergency contacts
+            contacts.forEach(c => {
+              addLog('success', `🚨 [Safe Walk SMS Broadcast] Dispatched "NanaSOS ALERT: Safe Walk Timer Expired" to ${c.name} (${c.phone || c.whatsApp || c.email}).`);
+            });
+
+            // Add recent alert
+            addRecentAlert({
+              type: 'SAFE_WALK_SOS',
+              title: 'Safe Walk Timeout SOS',
+              outcome: `Initiated automatically after zero-check-in timer reached. Alert transmitted to ${contacts.length} registered guardians.`,
+              sender: 'SafeWalk Auto-Guard',
+              gps: { lat: gps.lat, lng: gps.lng }
+            });
+
+            // Set app-wide active emergency and present emergency sub-page
+            setSelectedEmergency(EmergencyType.GENERAL);
+            setCurrentScreen(ScreenType.EMERGENCY_SUB);
+
+            return 0;
+          }
+          return prev - 1;
+        });
+      }, 1000);
+    }
+    return () => {
+      if (timerId) clearInterval(timerId);
+    };
+  }, [safeWalkActive, safeWalkTimeRemaining, contacts, gps]);
 
   useEffect(() => {
     if (shareTimeLeft <= 0) return;
@@ -206,6 +714,110 @@ export default function App() {
     setRecentAlerts(prev => [newAlert, ...prev]);
   };
 
+  // Safety Trends Dashboard state and memoized datasets
+  const [activeChartTab, setActiveChartTab] = useState<'CATEGORIES' | 'TRENDS' | 'BATTERY'>('CATEGORIES');
+
+  const categoriesChartData = React.useMemo(() => {
+    const categoriesList = [
+      { name: 'Medical', type: 'MEDICAL', color: '#3b82f6' },
+      { name: 'Assault', type: 'ASSAULT', color: '#ef4444' },
+      { name: 'Intruder', type: 'INTRUDER', color: '#f97316' },
+      { name: 'Road', type: 'ROAD', color: '#eab308' },
+      { name: 'Fire', type: 'FIRE', color: '#ea580c' },
+      { name: 'Safe Walk', type: 'SAFE_WALK_SOS', color: '#a855f7' },
+      { name: 'Duress', type: 'DURESS_TRIGGER', color: '#ec4899' },
+      { name: 'General', type: 'GENERAL', color: '#64748b' }
+    ];
+
+    return categoriesList.map(cat => {
+      const count = recentAlerts.filter(alert => {
+        const typeStr = String(alert.type || '').toUpperCase();
+        return typeStr === cat.type || typeStr.includes(cat.type);
+      }).length;
+      return {
+        name: cat.name,
+        count,
+        color: cat.color
+      };
+    });
+  }, [recentAlerts]);
+
+  const weeklyTrendData = React.useMemo(() => {
+    const data = [];
+    const now = new Date();
+
+    for (let i = 5; i >= 0; i--) {
+      const d = new Date();
+      d.setDate(now.getDate() - i);
+      const label = d.toLocaleDateString(undefined, { weekday: 'short' });
+
+      // Count matches by checking if alert.timestamp matches calendar day
+      const count = recentAlerts.filter(alert => {
+        if (!alert.timestamp) return false;
+        try {
+          const alertDate = new Date(alert.timestamp);
+          return alertDate.toDateString() === d.toDateString();
+        } catch (e) {
+          return false;
+        }
+      }).length;
+
+      data.push({
+        day: label,
+        alerts: count
+      });
+    }
+    return data;
+  }, [recentAlerts]);
+
+  const batteryDrainageData = React.useMemo(() => {
+    const data = [];
+    const now = new Date();
+    
+    // Generate exactly 24 hours of data working backwards from now
+    for (let i = 24; i >= 0; i--) {
+      const d = new Date(now.getTime() - i * 60 * 60 * 1000);
+      const hourStr = d.toLocaleTimeString(undefined, { hour: '2-digit', minute: '2-digit', hour12: false });
+      
+      // Calculate realistic battery level progression
+      // Baseline usage is about ~0.8% - 1.2% per hour
+      // But we step up backwards to simulate discharge trends
+      let simulatedLevel = batteryPower + (i * 1.3);
+      
+      let event = 'Normal Standby Mode';
+      let drainAmount = 1.1;
+      
+      // Specific simulation hours ago to showcase heavy duty triggers
+      if (i === 3 || i === 11) {
+        simulatedLevel += 3.8;
+        event = 'SOS Panic Broadcast Activated';
+        drainAmount = 4.8;
+      } else if (i === 7 || i === 15) {
+        simulatedLevel += 2.5;
+        event = 'Safe Walk GPS Tracking Active';
+        drainAmount = 3.2;
+      } else if (i === 19 || i === 23) {
+        simulatedLevel += 1.8;
+        event = 'BLE Diagnostics & Scan';
+        drainAmount = 2.1;
+      } else if (i === 5) {
+        simulatedLevel += 3.0;
+        event = 'Intense Audio Alarm Sounded';
+        drainAmount = 4.0;
+      }
+
+      const levelPercent = Math.min(100, Math.round(simulatedLevel));
+      
+      data.push({
+        time: hourStr,
+        battery: levelPercent,
+        activity: event,
+        drain: parseFloat(drainAmount.toFixed(1))
+      });
+    }
+    return data;
+  }, [batteryPower]);
+
   const triggerDuressSms = (action: 'LOCK' | 'UNLOCK') => {
     if (!settings.autoSendSmsDuress) return;
 
@@ -258,14 +870,25 @@ export default function App() {
     }
   }, []);
 
-  // Reactive Dynamic GPS locator and tracker (with battery frequency throttling < 20%)
+  // Reactive Dynamic GPS locator and tracker (with battery frequency throttling < 20% or power-save schedule)
   useEffect(() => {
-    const isLowBattery = batteryPower < 20;
+    const isScheduleActive = isPowerSaveScheduleActive();
+    const isLowBattery = batteryPower < 20 || isScheduleActive;
     const isLimitActive = isLowBattery && settings.limitGpsOnLowBattery;
-    const activeIntervalSec = isLimitActive ? settings.gpsLowBatteryInterval : 10;
+    
+    let activeIntervalSec = 10;
+    let labelSuffix = ' (STANDARD MONITOR)';
+
+    if (settings.adaptiveDrainEnabled) {
+      activeIntervalSec = settings.adaptiveDrainGpsInterval ?? 45;
+      labelSuffix = ' 🤖 (GEMINI ADAPTIVE OPTIMIZED MODE)';
+    } else if (isLimitActive) {
+      activeIntervalSec = settings.gpsLowBatteryInterval;
+      labelSuffix = isScheduleActive ? ' ⚠️ (SCHEDULED ECO-SAVER ACTUATED)' : ' ⚠️ (LOW BATTERY ECO-SAVER ENFORCED)';
+    }
 
     if (!settings.silentGpsUpdates) {
-      addLog('info', `[GPS Configuration] Frequency: ${activeIntervalSec}s${isLimitActive ? ' ⚠️ (LOW BATTERY ECO-SAVER ENFORCED)' : ' (STANDARD MONITOR)'}`);
+      addLog('info', `[GPS Configuration] Frequency: ${activeIntervalSec}s${labelSuffix}`);
     }
 
     const updatePosition = () => {
@@ -304,7 +927,17 @@ export default function App() {
 
     const gpsPollId = setInterval(updatePosition, activeIntervalSec * 1000);
     return () => clearInterval(gpsPollId);
-  }, [batteryPower, settings.limitGpsOnLowBattery, settings.gpsLowBatteryInterval, settings.silentGpsUpdates]);
+  }, [
+    batteryPower, 
+    settings.limitGpsOnLowBattery, 
+    settings.gpsLowBatteryInterval, 
+    settings.silentGpsUpdates,
+    settings.powerSaveScheduleEnabled,
+    settings.powerSaveScheduleStartHour,
+    settings.powerSaveScheduleEndHour,
+    settings.adaptiveDrainEnabled,
+    settings.adaptiveDrainGpsInterval
+  ]);
 
   // Interactive Translation dictionaries
   const t = (key: string) => {
@@ -628,8 +1261,15 @@ export default function App() {
 
   // WiFi & Bluetooth Programmatic Radio Scanning Simulator
   const simulateRadioScanAndAlert = (emergencyType: EmergencyType) => {
-    if (batteryPower < 20 && settings.disableRadiosOnLowBattery) {
-      addLog('warning', `⚠️ [Battery Saver Active] Low battery (< 20%). Non-essential background WiFi and Bluetooth scans are disabled to maximize remaining runtime.`);
+    const isScheduleActive = isPowerSaveScheduleActive();
+    const shouldDisableAdaptive = settings.adaptiveDrainEnabled && settings.adaptiveDrainRadioThrottled;
+    if (shouldDisableAdaptive) {
+      addLog('warning', `⚡ [Gemini Intelligent Adaptive Drain Active] Radios throttled based on AI predicted timelines! Non-essential background WiFi/BT scans disabled to sustain critical signals.`);
+      addLog('info', `[Radio Link] Adaptive offline mode active: MAC and BLE trackers bypassed to slow current drain.`);
+      return;
+    }
+    if ((batteryPower < 20 || isScheduleActive) && settings.disableRadiosOnLowBattery) {
+      addLog('warning', `⚠️ [Battery Saver Active] ${isScheduleActive ? 'Power-Save Schedule Active' : 'Eco-Saver active (< 20%)'}. Non-essential background WiFi and Bluetooth scans are disabled to maximize remaining runtime.`);
       addLog('info', `[Radio Link] Programmatic adapters kept offline. Local diagnostics transmission compiled without MAC references.`);
       return;
     }
@@ -1153,7 +1793,7 @@ export default function App() {
 
               {/* The Phone Glass Screen Panel View */}
               <div 
-                className={`h-full w-full bg-slate-900 text-slate-100 flex flex-col pt-5 relative transition-all duration-500 ${
+                className={`h-full w-full bg-slate-900 text-slate-105 flex flex-col pt-5 relative transition-all duration-500 ${
                   settings.panicMode ? 'pointer-events-none' : ''
                 }`}
               >
@@ -1191,7 +1831,7 @@ export default function App() {
                       </div>
                       
                       {batteryPower < 5 ? (
-                        <div className="text-[9px] text-zinc-400 pt-3 flex flex-col items-center gap-1">
+                        <div className="text-[9px] text-zinc-405 pt-3 flex flex-col items-center gap-1">
                           <span className="w-1.5 h-1.5 rounded-full bg-red-505 animate-ping mb-1" />
                           <span>Please insert charger to restore operations.</span>
                           <span className="text-[7.5px] text-zinc-550 font-mono italic mt-1 leading-snug">(Increase battery above 5% on the console to simulate charging &amp; resume)</span>
@@ -1214,6 +1854,145 @@ export default function App() {
                     </div>
                   </div>
                 )}
+
+                {/* Fake Call Simulation full Glass-Screen Overlay Container */}
+                {isFakeCalling && (
+                  <div id="fake-call-simulation-overlay" className="absolute inset-0 bg-slate-950 z-[100000] flex flex-col justify-between p-6 text-center select-none pointer-events-auto cursor-default animate-[fadeIn_0.3s_ease-out]">
+                    
+                    {/* Upper segment: Profile image & ID name */}
+                    <div className="flex flex-col items-center mt-12 space-y-4">
+                      {/* Pulsing visual avatar bubble background */}
+                      <div className="relative flex items-center justify-center">
+                        {fakeCallStage === 'ringing' ? (
+                          <>
+                            <span className="absolute inline-flex h-20 w-20 rounded-full bg-blue-500/20 animate-ping opacity-75"></span>
+                            <span className="absolute inline-flex h-24 w-24 rounded-full bg-blue-500/10 animate-[ping_2s_infinite] opacity-50"></span>
+                          </>
+                        ) : (
+                          <span className="absolute inline-flex h-20 w-20 rounded-full bg-emerald-500/10 animate-pulse"></span>
+                        )}
+                        <div className={`w-[72px] h-[72px] rounded-full flex items-center justify-center border-2 shadow-inner transition-colors duration-500 ${
+                          fakeCallStage === 'ringing' 
+                            ? 'bg-slate-900 border-blue-500/40 text-blue-400' 
+                            : 'bg-slate-900 border-emerald-500/40 text-emerald-400'
+                        }`}>
+                          <User className={`w-8 h-8 ${fakeCallStage === 'ringing' ? 'animate-bounce' : ''}`} />
+                        </div>
+                      </div>
+
+                      <div className="space-y-1.5">
+                        <h2 className="text-lg font-black uppercase text-white tracking-wide font-sans">{fakeCallerName}</h2>
+                        <div className={`text-[10px] font-mono tracking-widest uppercase font-bold transition-colors ${
+                          fakeCallStage === 'ringing' ? 'text-blue-400' : 'text-emerald-400 animate-pulse'
+                        }`}>
+                          {fakeCallStage === 'ringing' ? (
+                            <span className="flex items-center justify-center gap-1">
+                              <span className="w-1.5 h-1.5 rounded-full bg-blue-500 animate-pulse" />
+                              Incoming call...
+                            </span>
+                          ) : (
+                            <span>Connected ({formatDuration(activeCallDuration)})</span>
+                          )}
+                        </div>
+                      </div>
+                    </div>
+
+                    {/* Middle segment: Excuses prompt or Interactive button Grid */}
+                    <div className="my-auto max-w-xs mx-auto w-full px-2">
+                      {fakeCallStage === 'ringing' ? (
+                        <div className="bg-slate-900/60 border border-slate-800 p-3.5 rounded-2xl space-y-2">
+                          <span className="text-[8px] font-mono font-black uppercase text-blue-400 block tracking-widest">
+                            {fakeCallRingtone === 'Silent' ? '📳 SILENT COVERT VIBRATION' : `🔔 PLAYING RING: ${fakeCallRingtone}`}
+                          </span>
+                          <p className="text-[10px] text-slate-300 leading-normal font-sans">
+                            Answer this incoming voice call to display a deceptive ongoing calling panel with dialer keys and custom helper cheat sheets.
+                          </p>
+                        </div>
+                      ) : (
+                        <div className="space-y-3.5 animate-[fadeIn_0.35s_ease-out]">
+                          {/* Dialer Grid */}
+                          <div className="grid grid-cols-3 gap-3 p-1">
+                            {[
+                              { label: 'Mute', icon: <MicOff className="w-4 h-4 text-slate-405" /> },
+                              { label: 'Keypad', icon: <span className="font-mono text-xs text-slate-400">#</span> },
+                              { label: 'Speaker', icon: <Volume2 className="w-4 h-4 text-emerald-400 animate-pulse" /> },
+                              { label: 'Add call', icon: <span className="font-bold text-xs text-slate-400">+</span> },
+                              { label: 'FaceTime', icon: <Camera className="w-4 h-4 text-slate-400" /> },
+                              { label: 'Contacts', icon: <Users className="w-4 h-4 text-slate-400" /> }
+                            ].map((btn, i) => (
+                              <div key={i} className="flex flex-col items-center space-y-1">
+                                <button className="w-10 h-10 rounded-full bg-slate-900/80 hover:bg-slate-800 border border-slate-800 flex items-center justify-center transition-all active:scale-90">
+                                  {btn.icon}
+                                </button>
+                                <span className="text-[7.5px] font-black uppercase tracking-wider text-slate-450">{btn.label}</span>
+                              </div>
+                            ))}
+                          </div>
+
+                          {/* Plausible excuse cheat sheet */}
+                          <div className="bg-slate-900 border border-emerald-950 p-3 rounded-xl shadow-lg space-y-1.5 text-left relative overflow-hidden bg-emerald-950/5 text-xs">
+                            <span className="text-[8px] font-black uppercase text-emerald-400 font-mono tracking-wider">Excuse Cheat Sheet</span>
+                            <p className="text-[9.5px] text-zinc-300 leading-snug leading-snug">
+                              "Pardon me, my <span className="text-emerald-300 font-extrabold">{fakeCallerName}</span> is calling about a time-sensitive issue at home. I must take this immediately."
+                            </p>
+                            <div className="text-[7.5px] text-zinc-500 font-mono italic">
+                              💡 Read this script aloud to gracefully escape uncomfortable quarters.
+                            </div>
+                          </div>
+                        </div>
+                      )}
+                    </div>
+
+                    {/* Bottom segment: Slide / Button controls */}
+                    <div className="mb-8 flex justify-around items-center w-full max-w-xs mx-auto">
+                      {fakeCallStage === 'ringing' ? (
+                        <>
+                          {/* Decline button */}
+                          <button
+                            onClick={() => {
+                              stopFakeRingtoneAudio();
+                              setIsFakeCalling(false);
+                              setFakeCallStage('idle');
+                              addLog('info', `📞 [Incident Deterrent] User declined the fake call.`);
+                            }}
+                            className="bg-rose-600 hover:bg-rose-500 border-b-4 border-rose-800 w-14 h-14 rounded-full flex flex-col items-center justify-center gap-0.5 text-white shadow-xl active:scale-95 transition-all cursor-pointer"
+                            title="Decline"
+                          >
+                            <PhoneOff className="w-6 h-6" />
+                          </button>
+
+                          {/* Answer button */}
+                          <button
+                            onClick={() => {
+                              stopFakeRingtoneAudio();
+                              setFakeCallStage('connected');
+                              addLog('success', `📞 [Incident Deterrent] Fake Call answered! Deceptive line activated.`);
+                            }}
+                            className="bg-emerald-600 hover:bg-emerald-500 border-b-4 border-emerald-800 w-14 h-14 rounded-full flex flex-col items-center justify-center gap-0.5 text-white shadow-xl active:scale-95 transition-all cursor-pointer"
+                            title="Answer"
+                          >
+                            <Phone className="w-6 h-6 text-white animate-[bounce_1.5s_infinite]" />
+                          </button>
+                        </>
+                      ) : (
+                        /* Hang up button representing full ended call action */
+                        <button
+                          onClick={() => {
+                            setIsFakeCalling(false);
+                            setFakeCallStage('idle');
+                            addLog('info', `📞 [Incident Deterrent] Fake Call ended. User safely exited state.`);
+                          }}
+                          className="bg-red-600 hover:bg-red-500 border-b-4 border-red-800 w-60 py-3 rounded-full flex items-center justify-center gap-2 text-white font-extrabold text-xs uppercase tracking-widest shadow-xl active:scale-[0.98] transition-all cursor-pointer"
+                          title="Hang Up"
+                        >
+                          <PhoneOff className="w-4 h-4" />
+                          <span>End Simulation Call</span>
+                        </button>
+                      )}
+                    </div>
+                  </div>
+                )}
+
                 {/* Simulated Top Device Status Bar supporting Double-Tap Quick-Launch */}
                 <div 
                   onDoubleClick={() => {
@@ -1376,11 +2155,223 @@ export default function App() {
                         </p>
                       </div>
 
+                      {/* Interactive Visual Energy Health Warning Indicator */}
+                      {(() => {
+                        const isScheduleActive = isPowerSaveScheduleActive();
+                        const isHigh = batteryPower >= 50 && !isScheduleActive;
+                        const isModerate = batteryPower >= 20 && batteryPower < 50 && !isScheduleActive;
+                        const isLiveCritical = batteryPower < 20 || isScheduleActive;
+
+                        let colorClass = 'text-emerald-400 border-emerald-500/20 bg-emerald-950/10';
+                        let glowBadgeColor = 'bg-emerald-500';
+                        let badgeLabel = 'OPTIMAL';
+                        let barColor = 'bg-gradient-to-r from-emerald-600 to-teal-400';
+                        let description = 'Safe Standby Operating Level. Core GPS and diagnostics loops are operating at peak scanning rates.';
+                        
+                        if (isModerate) {
+                          colorClass = 'text-amber-400 border-amber-500/20 bg-amber-950/10';
+                          glowBadgeColor = 'bg-amber-500';
+                          badgeLabel = 'WARNING';
+                          barColor = 'bg-gradient-to-r from-amber-600 to-yellow-400';
+                          description = 'Moderate battery power. Standby runtime remaining is sufficient, but consider charging soon.';
+                        } else if (isLiveCritical) {
+                          colorClass = 'text-red-400 border-red-500/35 bg-red-950/20 animate-pulse';
+                          glowBadgeColor = 'bg-red-500';
+                          badgeLabel = isScheduleActive ? 'ECO SCHEDULED' : 'CRITICAL';
+                          barColor = 'bg-gradient-to-r from-red-600 to-rose-500';
+                          description = isScheduleActive 
+                            ? `Power-Save Schedule Active (forcing Eco Mode)! Scan frequency limited (${settings.gpsLowBatteryInterval}s) & background sensors throttled for runtime conservation between ${settings.powerSaveScheduleStartHour?.toString().padStart(2, '0')}:00 and ${settings.powerSaveScheduleEndHour?.toString().padStart(2, '0')}:00.`
+                            : `Critical battery reserved! Automatic low-power adapters activated: scan frequency limited (${settings.gpsLowBatteryInterval}s) & background sensors throttled.`;
+                        }
+
+                        return (
+                          <div className={`p-3 rounded-xl border mb-3 shadow transition-all duration-300 shrink-0 ${colorClass}`}>
+                            <div className="flex items-center justify-between">
+                              <div className="flex items-center gap-1.5">
+                                <span className="relative flex h-2 w-2">
+                                  {isLiveCritical && <span className="animate-ping absolute inline-flex h-full w-full rounded-full bg-red-450 opacity-75"></span>}
+                                  <span className={`relative inline-flex rounded-full h-2 w-2 ${glowBadgeColor}`}></span>
+                                </span>
+                                <div className="flex flex-col text-left">
+                                  <span className="text-[7.5px] font-mono tracking-widest text-slate-400 uppercase leading-none">ENERGY HEALTH STATUS</span>
+                                  <span className="text-[10px] font-black uppercase tracking-wider mt-0.5">
+                                    {badgeLabel}: {batteryPower}% CHARGE
+                                  </span>
+                                </div>
+                              </div>
+                              <span className={`text-[7px] font-black uppercase px-1.5 py-0.5 rounded font-mono border ${
+                                isHigh ? 'bg-emerald-950/85 border-emerald-900/60 text-emerald-400' :
+                                isModerate ? 'bg-amber-950/85 border-amber-900/60 text-amber-400' :
+                                'bg-red-950/85 border-red-900/60 text-red-400'
+                              }`}>
+                                {isHigh ? 'HEALTHY' : isModerate ? 'ECO MODERATE' : 'DURESS DRAIN'}
+                              </span>
+                            </div>
+
+                            {/* Tactical energy bar gauge meter representing the exact scale */}
+                            <div className="w-full bg-slate-950 rounded-full h-2 mt-2.5 overflow-hidden border border-slate-900 relative">
+                              <div 
+                                className={`h-full rounded-full transition-all duration-500 ${barColor}`} 
+                                style={{ width: `${batteryPower}%` }}
+                              />
+                            </div>
+
+                            <p className="text-[8px] text-zinc-400 leading-normal mt-2">
+                              {description}
+                            </p>
+
+                            {/* Power-Save Schedule Controls Section */}
+                            <div className="mt-3 pt-2.5 border-t border-slate-800/60 text-slate-300">
+                              <div className="flex items-center justify-between mb-1.5">
+                                <div className="flex flex-col text-left">
+                                  <span className="text-[9px] font-black uppercase tracking-wider text-slate-200">Power-Save Schedule</span>
+                                  <span className="text-[7.5px] text-zinc-400 leading-none mt-0.5">Force Eco Mode during specified hours</span>
+                                </div>
+                                <input
+                                  type="checkbox"
+                                  checked={settings.powerSaveScheduleEnabled || false}
+                                  onChange={(e) => {
+                                    const checked = e.target.checked;
+                                    setSettings(prev => ({ ...prev, powerSaveScheduleEnabled: checked }));
+                                    addLog('info', `⏰ [Schedule] Power-Save Schedule tracker is now: ${checked ? 'ACTIVE' : 'INACTIVE'}`);
+                                  }}
+                                  className="w-3.5 h-3.5 accent-teal-500 cursor-pointer"
+                                />
+                              </div>
+
+                              {settings.powerSaveScheduleEnabled && (
+                                <div className="space-y-2 mt-2 bg-slate-950/90 p-2.5 rounded-lg border border-slate-850">
+                                  <div className="grid grid-cols-2 gap-2">
+                                    <div className="flex flex-col text-left">
+                                      <label className="text-[6.5px] uppercase font-bold text-slate-400 mb-0.5">Start Hour (24h)</label>
+                                      <select
+                                        value={settings.powerSaveScheduleStartHour ?? 22}
+                                        onChange={(e) => {
+                                          const start = parseInt(e.target.value);
+                                          setSettings(prev => ({ ...prev, powerSaveScheduleStartHour: start }));
+                                          addLog('info', `⏰ [Schedule] Updated Power-Save Start Hour to: ${start.toString().padStart(2, '0')}:05`);
+                                        }}
+                                        className="bg-slate-900 border border-slate-800 rounded px-1.5 py-0.5 text-[9px] text-zinc-200 font-mono focus:outline-none focus:border-teal-500 cursor-pointer"
+                                      >
+                                        {Array.from({ length: 24 }).map((_, i) => (
+                                          <option key={i} value={i} className="bg-slate-950 text-white">
+                                            {i.toString().padStart(2, '0')}:00 ({i >= 12 ? `${i === 12 ? 12 : i - 12} PM` : `${i === 0 ? 12 : i} AM`})
+                                          </option>
+                                        ))}
+                                      </select>
+                                    </div>
+
+                                    <div className="flex flex-col text-left">
+                                      <label className="text-[6.5px] uppercase font-bold text-slate-400 mb-0.5">End Hour (24h)</label>
+                                      <select
+                                        value={settings.powerSaveScheduleEndHour ?? 6}
+                                        onChange={(e) => {
+                                          const end = parseInt(e.target.value);
+                                          setSettings(prev => ({ ...prev, powerSaveScheduleEndHour: end }));
+                                          addLog('info', `⏰ [Schedule] Updated Power-Save End Hour to: ${end.toString().padStart(2, '0')}:05`);
+                                        }}
+                                        className="bg-slate-900 border border-slate-800 rounded px-1.5 py-0.5 text-[9px] text-zinc-200 font-mono focus:outline-none focus:border-teal-500 cursor-pointer"
+                                      >
+                                        {Array.from({ length: 24 }).map((_, i) => (
+                                          <option key={i} value={i} className="bg-slate-950 text-white">
+                                            {i.toString().padStart(2, '0')}:00 ({i >= 12 ? `${i === 12 ? 12 : i - 12} PM` : `${i === 0 ? 12 : i} AM`})
+                                          </option>
+                                        ))}
+                                      </select>
+                                    </div>
+                                  </div>
+
+                                  <div className="flex items-center justify-between text-[6.5px] font-mono border-t border-slate-900 pt-1.5 mt-1 leading-none text-zinc-500">
+                                    <span>CURRENT DEVICE HOUR:</span>
+                                    <span className="font-bold text-zinc-300">
+                                      {new Date().getHours().toString().padStart(2, '0')}:{new Date().getMinutes().toString().padStart(2, '0')}
+                                    </span>
+                                  </div>
+
+                                  <div className="flex items-center justify-between text-[7.5px] font-mono leading-none">
+                                    <span>SCHEDULE STATUS:</span>
+                                    {isPowerSaveScheduleActive() ? (
+                                      <span className="text-emerald-400 font-black uppercase tracking-tight flex items-center gap-1">
+                                        <span className="relative flex h-1.5 w-1.5 shrink-0">
+                                          <span className="animate-ping absolute inline-flex h-full w-full rounded-full bg-emerald-400 opacity-75"></span>
+                                          <span className="relative inline-flex rounded-full h-1.5 w-1.5 bg-emerald-500"></span>
+                                        </span>
+                                        FORCED ECO-SAVER ON
+                                      </span>
+                                    ) : (
+                                      <span className="text-zinc-500 font-bold uppercase tracking-tight">STDBY (INACTIVE)</span>
+                                    )}
+                                  </div>
+                                </div>
+                              )}
+                            </div>
+
+                            {/* Gemini Intelligent Adaptive Drain Mode section */}
+                            <div className="mt-3 pt-2.5 border-t border-slate-800/60 text-slate-300">
+                              <div className="flex items-center justify-between mb-1.5">
+                                <div className="flex flex-col text-left">
+                                  <span className="text-[9px] font-black uppercase tracking-wider text-teal-400 flex items-center gap-1.5">
+                                    <span className="relative flex h-1.5 w-1.5">
+                                      {settings.adaptiveDrainEnabled && <span className="animate-ping absolute inline-flex h-full w-full rounded-full bg-teal-400 opacity-75"></span>}
+                                      <span className="relative inline-flex rounded-full h-1.5 w-1.5 bg-teal-450"></span>
+                                    </span>
+                                    Adaptive Drain (Gemini AI)
+                                  </span>
+                                  <span className="text-[7.5px] text-zinc-400 leading-none mt-0.5">Optimizes GPS & Radio via exhaustion timeline learning</span>
+                                </div>
+                                <input
+                                  type="checkbox"
+                                  checked={settings.adaptiveDrainEnabled || false}
+                                  onChange={(e) => {
+                                    const checked = e.target.checked;
+                                    setSettings(prev => ({ ...prev, adaptiveDrainEnabled: checked }));
+                                    addLog('info', `🤖 [Adaptive Drain] Intelligent Adaptive battery mode is now: ${checked ? 'ACTIVE' : 'INACTIVE'}`);
+                                  }}
+                                  className="w-3.5 h-3.5 accent-teal-500 cursor-pointer"
+                                />
+                              </div>
+
+                              {settings.adaptiveDrainEnabled && (
+                                <div className="space-y-2 mt-2 bg-teal-950/25 p-2.5 rounded-lg border border-teal-900/40 text-[8px]">
+                                  <div className="flex justify-between font-mono border-b border-teal-900/20 pb-1 leading-none">
+                                    <span className="text-teal-450 uppercase">EXHAUSTION TIMELINE:</span>
+                                    <span className="font-extrabold text-teal-300 uppercase tracking-wider">
+                                      {settings.adaptiveDrainTimeline || 'Calculating...'}
+                                    </span>
+                                  </div>
+                                  <div className="flex justify-between font-mono pb-1 leading-none">
+                                    <span className="text-zinc-500 uppercase">GPS INTERVAL ADAPTED:</span>
+                                    <span className="font-extrabold text-zinc-300">
+                                      {settings.adaptiveDrainGpsInterval ?? 45}s
+                                    </span>
+                                  </div>
+                                  <div className="flex justify-between font-mono border-b border-teal-900/20 pb-1.5 leading-none">
+                                    <span className="text-zinc-500 uppercase">RADIO ADAPTERS:</span>
+                                    <span className={`font-extrabold ${settings.adaptiveDrainRadioThrottled ? 'text-amber-400' : 'text-emerald-400'}`}>
+                                      {settings.adaptiveDrainRadioThrottled ? 'THROTTLED (LOW DRAIN)' : 'ACTIVE (NOMINAL)'}
+                                    </span>
+                                  </div>
+                                  <div className="text-zinc-450 leading-relaxed font-sans text-left mt-1 text-[7.5px] bg-slate-950/80 p-1.5 rounded border border-teal-950">
+                                    <div className="text-[6.5px] font-mono font-black text-teal-400 uppercase tracking-wider mb-1 flex justify-between items-center">
+                                      <span>Gemini Strategy Insights</span>
+                                      {settings.adaptiveDrainLastCalculated && (
+                                        <span className="text-[5.5px] text-zinc-500 lowercase">Refreshed: {settings.adaptiveDrainLastCalculated}</span>
+                                      )}
+                                    </div>
+                                    {settings.adaptiveDrainPrediction || 'Waiting for Gemini API analytics...'}
+                                  </div>
+                                </div>
+                              )}
+                            </div>
+                          </div>
+                        );
+                      })()}
+
                       {/* Monitor Intrusion Face Toggle row */}
-                      <div className="bg-slate-950/80 border border-slate-850 p-3 rounded-xl flex items-center justify-between mb-4 shadow shrink-0">
-                        <div className="flex flex-col">
+                      <div className="bg-slate-950/80 border border-slate-850 p-3 rounded-xl flex items-center justify-between mb-3 shadow shrink-0">
+                        <div className="flex flex-col text-left">
                           <span className="text-[11px] font-black uppercase text-slate-300">{t('monitorIntrusions')}</span>
-                          <span className="text-[9px] text-slate-500 leading-none">Auto-fire Intruder on facial threat</span>
+                          <span className="text-[9px] text-slate-500 leading-none mt-0.5">Auto-fire Intruder on facial threat</span>
                         </div>
                         <input
                           type="checkbox"
@@ -1391,6 +2382,33 @@ export default function App() {
                           }}
                           className="w-4 h-4 accent-amber-500 cursor-pointer"
                         />
+                      </div>
+
+                      {/* Dedicated Emergency Panic Mode Toggle Card */}
+                      <div className="bg-red-950/20 border border-red-900/40 p-3 rounded-xl flex items-center justify-between mb-4 shadow shrink-0">
+                        <div className="flex items-center gap-2 text-left">
+                          <span className="text-sm">🥷</span>
+                          <div className="flex flex-col">
+                            <span className="text-[11px] font-black uppercase text-red-400 tracking-tight">Emergency Panic Mode</span>
+                            <span className="text-[9px] text-zinc-400 leading-none mt-0.5">Immediately black out screen & stealth lock</span>
+                          </div>
+                        </div>
+                        <div className="flex items-center gap-2">
+                          <span className={`text-[7px] font-mono font-black uppercase px-1 py-0.5 rounded leading-none ${
+                            settings.panicMode ? 'bg-red-500 text-white animate-pulse' : 'bg-slate-950 text-slate-500'
+                          }`}>
+                            {settings.panicMode ? 'ENGAGED' : 'STANDBY'}
+                          </span>
+                          <input
+                            type="checkbox"
+                            checked={settings.panicMode}
+                            onChange={(e) => {
+                              const checked = e.target.checked;
+                              setSettings(prev => ({ ...prev, panicMode: checked }));
+                            }}
+                            className="w-10 h-5 bg-slate-950 border border-slate-800 rounded-full appearance-none checked:bg-red-650 relative transition-colors duration-200 cursor-pointer before:content-[''] before:absolute before:w-3.5 before:h-3.5 before:rounded-full before:bg-white before:top-[2px] before:left-[2px] before:transition-all checked:before:translate-x-5"
+                          />
+                        </div>
                       </div>
 
                       {/* Sub-topic SOS Buttons layout */}
@@ -1476,6 +2494,639 @@ export default function App() {
                             <span className="text-[10px] font-black uppercase font-display tracking-tight text-red-500">{t('redAlert')}</span>
                             <span className="text-[7.5px] uppercase font-bold text-slate-400">Armed</span>
                           </button>
+                        </div>
+
+                        {/* Safe Walk Trip Guard Component Panel */}
+                        <div id="safe-walk-trip-guard-panel" className="bg-slate-950 p-3.5 rounded-xl border border-purple-900/40 space-y-3 bg-purple-950/5 text-left">
+                          <div className="flex flex-col">
+                            <span className="text-[10px] font-black uppercase text-purple-400 flex items-center gap-1.5">
+                              <span className="w-1.5 h-1.5 rounded-full bg-purple-500 inline-block animate-[pulse_1.5s_infinite]" />
+                              Safe Walk Trip Guard
+                            </span>
+                            <span className="text-[8px] text-zinc-400 leading-tight mt-0.5">
+                              Failsafe countdown tracker. If you do not mark yourself "Safe" before time runs out, a high-priority distress SOS is auto-broadcasted to all active contacts.
+                            </span>
+                          </div>
+
+                          {safeWalkActive ? (
+                            <div className="bg-slate-900/95 border border-purple-800/40 rounded-lg p-3 space-y-3 animate-[fadeIn_0.2s_ease-out]">
+                              {/* Active timer view */}
+                              <div className="flex items-center justify-between">
+                                <div className="space-y-0.5">
+                                  <span className="text-[7px] font-mono font-bold tracking-widest text-purple-400 uppercase block">GUARD TIMER ACTIVE</span>
+                                  <span className="text-2xl font-black font-mono tracking-tight text-white block">
+                                    {formatDuration(safeWalkTimeRemaining)}
+                                  </span>
+                                </div>
+                                <div className="flex flex-col items-end">
+                                  <span className="text-[8px] font-black uppercase text-amber-500 animate-pulse flex items-center gap-1">
+                                    <span className="w-1.5 h-1.5 rounded-full bg-amber-500 block animate-ping" />
+                                    MONITORING
+                                  </span>
+                                  <span className="text-[7px] font-mono text-zinc-500 mt-0.5">
+                                    Total: {formatDuration(safeWalkTotalTime)}
+                                  </span>
+                                </div>
+                              </div>
+
+                              {/* Progress bar */}
+                              <div className="w-full bg-slate-950 rounded-full h-1.5 overflow-hidden">
+                                <div 
+                                  className="bg-purple-500 h-1.5 transition-all duration-1000"
+                                  style={{ width: `${(safeWalkTimeRemaining / safeWalkTotalTime) * 105}%` }}
+                                />
+                              </div>
+
+                              {/* Controls */}
+                              <div className="flex gap-2">
+                                <button
+                                  type="button"
+                                  onClick={() => {
+                                    setSafeWalkActive(false);
+                                    addLog('success', '🚶 [Safe Walk Check-in] Checked in successfully! Safe Walk Trip monitoring has been securely disarmed.');
+                                  }}
+                                  className="flex-1 bg-emerald-650 hover:bg-emerald-550 border-b-2 border-emerald-800 text-white font-black text-[9px] py-1.5 px-2.5 rounded-lg uppercase flex items-center justify-center gap-1 transition-all active:scale-95 cursor-pointer"
+                                >
+                                  <Check className="w-3 h-3" />
+                                  Check In Safe
+                                </button>
+                                <button
+                                  type="button"
+                                  onClick={() => {
+                                    setSafeWalkTimeRemaining(prev => prev + 120);
+                                    setSafeWalkTotalTime(prev => prev + 120);
+                                    addLog('info', '🚶 [Safe Walk Extension] Added +2 minutes to remaining trip duration.');
+                                  }}
+                                  className="bg-slate-805 hover:bg-slate-750 border border-slate-700 text-slate-200 font-bold text-[9px] py-1.5 px-2 rounded-lg transition-all active:scale-95 cursor-pointer"
+                                >
+                                  +2 Min
+                                </button>
+                                <button
+                                  type="button"
+                                  onClick={() => {
+                                    setSafeWalkTimeRemaining(prev => prev + 300);
+                                    setSafeWalkTotalTime(prev => prev + 300);
+                                    addLog('info', '🚶 [Safe Walk Extension] Added +5 minutes to remaining trip duration.');
+                                  }}
+                                  className="bg-slate-805 hover:bg-slate-750 border border-slate-700 text-slate-200 font-bold text-[9px] py-1.5 px-2 rounded-lg transition-all active:scale-95 cursor-pointer"
+                                >
+                                  +5 Min
+                                </button>
+                              </div>
+                            </div>
+                          ) : (
+                            <div className="space-y-3">
+                              {/* Selector & Presets */}
+                              <div className="grid grid-cols-5 gap-1.5">
+                                {[
+                                  { label: '30s', val: 30, desc: '30 seconds (For testing)' },
+                                  { label: '2m', val: 120, desc: '2 minutes' },
+                                  { label: '5m', val: 300, desc: '5 minutes' },
+                                  { label: '15m', val: 900, desc: '15 minutes' },
+                                  { label: '30m', val: 1800, desc: '30 minutes' }
+                                ].map((preset) => (
+                                  <button
+                                    key={preset.label}
+                                    type="button"
+                                    onClick={() => {
+                                      setSafeWalkInputMinutes(String(preset.val / 60));
+                                      setSafeWalkTimeRemaining(preset.val);
+                                      setSafeWalkTotalTime(preset.val);
+                                      setSafeWalkActive(true);
+                                      addLog('info', `🚶 [Safe Walk Initiated] Trip Guard active for ${preset.desc}. Please check in as "safe" before expiry!`);
+                                    }}
+                                    className="bg-slate-900 hover:bg-slate-850 hover:text-white border border-slate-800 hover:border-purple-800 text-[9px] font-black text-slate-300 py-1.5 px-1 rounded-lg uppercase transition-all duration-200 text-center cursor-pointer block"
+                                    title={`Start Trip for ${preset.desc}`}
+                                  >
+                                    {preset.label}
+                                  </button>
+                                ))}
+                              </div>
+
+                              {/* Custom Duration slider/input segment */}
+                              <div className="flex gap-2.5 items-center bg-slate-900 border border-slate-800 p-2 rounded-lg">
+                                <span className="text-[8px] uppercase font-bold text-zinc-400 font-mono">Custom Min</span>
+                                <input
+                                  type="number"
+                                  min="1"
+                                  max="120"
+                                  value={safeWalkInputMinutes}
+                                  onChange={(e) => setSafeWalkInputMinutes(e.target.value)}
+                                  className="w-14 bg-slate-950 border border-slate-800 rounded p-1 text-white font-mono text-[9.5px] text-center focus:border-purple-500 focus:outline-none"
+                                />
+                                <button
+                                  type="button"
+                                  onClick={() => {
+                                    const mins = parseFloat(safeWalkInputMinutes) || 5;
+                                    const secs = Math.round(mins * 60);
+                                    if (secs <= 0) return;
+                                    setSafeWalkTimeRemaining(secs);
+                                    setSafeWalkTotalTime(secs);
+                                    setSafeWalkActive(true);
+                                    addLog('info', `🚶 [Safe Walk Initiated] Trip Guard active for custom duration of ${mins} minutes. Safe travel loop armed.`);
+                                  }}
+                                  className="flex-1 bg-purple-600 hover:bg-purple-500 border-b-2 border-purple-800 text-white font-extrabold text-[9px] py-1.5 px-3 rounded-md uppercase transition-all cursor-pointer text-center"
+                                >
+                                  🛡️ Start Trip
+                                </button>
+                              </div>
+                            </div>
+                          )}
+                        </div>
+
+                        {/* Safety Trends Live Dashboard */}
+                        <div id="safety-analytics-dashboard" className="bg-slate-950 p-3.5 rounded-xl border border-slate-850 space-y-3 bg-gradient-to-br from-slate-950 to-slate-900/40 text-left">
+                          <div className="flex items-center justify-between">
+                            <div className="flex flex-col">
+                              <span className="text-[10px] font-black uppercase text-amber-500 tracking-wider flex items-center gap-1.5">
+                                <BarChart2 className="w-3.5 h-3.5" />
+                                Safety Analytics
+                              </span>
+                              <span className="text-[8px] text-zinc-400 mt-0.5">
+                                Real-time dynamic emergency telemetry & trigger history
+                              </span>
+                            </div>
+
+                            {/* Tab Switcher */}
+                            <div className="flex bg-slate-900 p-0.5 rounded-md border border-slate-800 shrink-0">
+                              <button
+                                type="button"
+                                onClick={() => setActiveChartTab('CATEGORIES')}
+                                className={`text-[8px] font-black uppercase px-1.5 py-1 rounded transition-colors cursor-pointer ${
+                                  activeChartTab === 'CATEGORIES'
+                                    ? 'bg-amber-500 text-slate-950 font-black shadow'
+                                    : 'text-slate-400 hover:text-white'
+                                }`}
+                              >
+                                Categories
+                              </button>
+                              <button
+                                type="button"
+                                onClick={() => setActiveChartTab('TRENDS')}
+                                className={`text-[8px] font-black uppercase px-1.5 py-1 rounded transition-colors cursor-pointer ${
+                                  activeChartTab === 'TRENDS'
+                                    ? 'bg-amber-500 text-slate-950 font-black shadow'
+                                    : 'text-slate-400 hover:text-white'
+                                }`}
+                              >
+                                6-Day Volume
+                              </button>
+                              <button
+                                type="button"
+                                onClick={() => setActiveChartTab('BATTERY')}
+                                className={`text-[8px] font-black uppercase px-1.5 py-1 rounded transition-colors cursor-pointer ${
+                                  activeChartTab === 'BATTERY'
+                                    ? 'bg-emerald-500 text-slate-950 font-black shadow'
+                                    : 'text-slate-400 hover:text-white'
+                                }`}
+                              >
+                                Battery (24h)
+                              </button>
+                            </div>
+                          </div>
+
+                          {/* Render active chart view */}
+                          <div className="h-44 w-full bg-slate-900/45 rounded-lg border border-slate-900 select-none p-1.5 pt-3">
+                            {activeChartTab === 'CATEGORIES' && (
+                              <ResponsiveContainer width="100%" height="100%">
+                                <BarChart
+                                  data={categoriesChartData}
+                                  layout="vertical"
+                                  margin={{ top: 0, right: 10, left: -10, bottom: 0 }}
+                                >
+                                  <XAxis
+                                    type="number"
+                                    stroke="#64748b"
+                                    fontSize={8}
+                                    fontWeight="bold"
+                                    tickLine={false}
+                                    axisLine={false}
+                                    allowDecimals={false}
+                                  />
+                                  <YAxis
+                                    dataKey="name"
+                                    type="category"
+                                    stroke="#94a3b8"
+                                    fontSize={8}
+                                    fontWeight="bold"
+                                    tickLine={false}
+                                    axisLine={false}
+                                    width={55}
+                                  />
+                                  <Tooltip
+                                    cursor={{ fill: 'rgba(255, 255, 255, 0.03)' }}
+                                    content={({ active, payload }) => {
+                                      if (active && payload && payload.length) {
+                                        const node = payload[0].payload;
+                                        return (
+                                          <div className="bg-slate-950 border border-slate-800 p-1.5 rounded-md text-[8.5px] font-mono shadow-xl text-slate-100 z-50">
+                                            <p className="font-bold uppercase tracking-wider text-slate-400 mb-0.5">{node.name}</p>
+                                            <p className="font-extrabold text-amber-500 text-[8.5px]">Active Spikes: <span className="text-white text-[10px] font-black">{node.count}</span></p>
+                                          </div>
+                                        );
+                                      }
+                                      return null;
+                                    }}
+                                  />
+                                  <Bar dataKey="count" radius={[0, 4, 4, 0]} barSize={8}>
+                                    {categoriesChartData.map((entry, index) => (
+                                      <Cell key={`cell-${index}`} fill={entry.color} />
+                                    ))}
+                                  </Bar>
+                                </BarChart>
+                              </ResponsiveContainer>
+                            )}
+
+                            {activeChartTab === 'TRENDS' && (
+                              <ResponsiveContainer width="100%" height="100%">
+                                <AreaChart
+                                  data={weeklyTrendData}
+                                  margin={{ top: 5, right: 10, left: -25, bottom: 0 }}
+                                >
+                                  <defs>
+                                    <linearGradient id="colorAlerts" x1="0" y1="0" x2="0" y2="1">
+                                      <stop offset="5%" stopColor="#f59e0b" stopOpacity={0.4}/>
+                                      <stop offset="95%" stopColor="#f59e0b" stopOpacity={0.0}/>
+                                    </linearGradient>
+                                  </defs>
+                                  <XAxis
+                                    dataKey="day"
+                                    stroke="#64748b"
+                                    fontSize={8}
+                                    fontWeight="bold"
+                                    tickLine={false}
+                                    axisLine={false}
+                                  />
+                                  <YAxis
+                                    stroke="#64748b"
+                                    fontSize={8}
+                                    fontWeight="bold"
+                                    tickLine={false}
+                                    axisLine={false}
+                                    allowDecimals={false}
+                                  />
+                                  <Tooltip
+                                    content={({ active, payload }) => {
+                                      if (active && payload && payload.length) {
+                                        return (
+                                          <div className="bg-slate-950 border border-slate-800 p-1.5 rounded-md text-[8.5px] font-mono shadow-xl text-slate-100 z-50">
+                                            <p className="font-bold text-slate-400 mb-0.5">{payload[0].payload.day}</p>
+                                            <p className="font-extrabold text-amber-500 text-[8.5px]">Alerts: <span className="text-white text-[10px] font-black">{payload[0].value}</span></p>
+                                          </div>
+                                        );
+                                      }
+                                      return null;
+                                    }}
+                                  />
+                                  <Area
+                                    type="monotone"
+                                    dataKey="alerts"
+                                    stroke="#f59e0b"
+                                    strokeWidth={2}
+                                    fillOpacity={1}
+                                    fill="url(#colorAlerts)"
+                                    activeDot={{ r: 4, stroke: '#15171c', strokeWidth: 1.5 }}
+                                  />
+                                </AreaChart>
+                              </ResponsiveContainer>
+                            )}
+
+                            {activeChartTab === 'BATTERY' && (
+                              <ResponsiveContainer width="100%" height="100%">
+                                <LineChart
+                                  data={batteryDrainageData}
+                                  margin={{ top: 5, right: 10, left: -25, bottom: 0 }}
+                                >
+                                  <XAxis
+                                    dataKey="time"
+                                    stroke="#64748b"
+                                    fontSize={7}
+                                    tickLine={false}
+                                    axisLine={false}
+                                    tickFormatter={(v, idx) => (idx % 6 === 0 ? v : '')}
+                                  />
+                                  <YAxis
+                                    stroke="#64748b"
+                                    fontSize={8}
+                                    fontWeight="bold"
+                                    tickLine={false}
+                                    axisLine={false}
+                                    domain={[0, 100]}
+                                  />
+                                  <Tooltip
+                                    content={({ active, payload }) => {
+                                      if (active && payload && payload.length) {
+                                        const node = payload[0].payload;
+                                        return (
+                                          <div className="bg-slate-950 border border-slate-800 p-2 rounded-md text-[8.5px] font-mono shadow-2xl text-slate-100 z-50 max-w-[180px]">
+                                            <p className="font-black text-emerald-400 border-b border-slate-900 pb-1 mb-1">⏰ {node.time}</p>
+                                            <p className="font-bold text-slate-350 select-none">Charge: <span className="text-white font-black">{node.battery}%</span></p>
+                                            <p className="font-bold text-rose-450 mt-0.5 select-none">Est. Drain: <span className="text-rose-400 font-extrabold">-{node.drain}%</span></p>
+                                            <div className="mt-1.5 pt-1.5 border-t border-slate-900 text-zinc-400 text-[7.5px] leading-snug">
+                                              🛡️ <span className="text-zinc-300 font-bold">{node.activity}</span>
+                                            </div>
+                                          </div>
+                                        );
+                                      }
+                                      return null;
+                                    }}
+                                  />
+                                  <Line
+                                    type="monotone"
+                                    dataKey="battery"
+                                    stroke="#10b981"
+                                    strokeWidth={2}
+                                    dot={false}
+                                    activeDot={{ r: 4, stroke: '#15171c', strokeWidth: 1.5 }}
+                                  />
+                                </LineChart>
+                              </ResponsiveContainer>
+                            )}
+                          </div>
+
+                          {/* Visual Summary stats block */}
+                          <div className="grid grid-cols-3 gap-2 text-center pt-1 shrink-0">
+                            <div className="bg-slate-900 border border-slate-850 p-1.5 rounded-md flex flex-col justify-center">
+                              <span className="text-[6.5px] font-mono uppercase tracking-widest text-slate-500 font-bold">TOTAL DISPATCHES</span>
+                              <span className="text-xs font-black text-amber-500 font-mono mt-0.5">
+                                {recentAlerts.length}
+                              </span>
+                            </div>
+                            <div className="bg-slate-900 border border-slate-850 p-1.5 rounded-md flex flex-col justify-center">
+                              <span className="text-[6.5px] font-mono uppercase tracking-widest text-slate-500 font-bold">CRITICAL SPIKES</span>
+                              <span className="text-xs font-black text-red-500 font-mono mt-0.5">
+                                {categoriesChartData.filter(c => c.count > 0).length}
+                              </span>
+                            </div>
+                            <div className="bg-slate-900 border border-slate-850 p-1.5 rounded-md flex flex-col justify-center">
+                              <span className="text-[6.5px] font-mono uppercase tracking-widest text-slate-500 font-bold">STATUS LEVEL</span>
+                              <span className="text-[8.5px] font-black uppercase text-emerald-400 font-display mt-0.5 tracking-wider animate-[pulse_1.5s_infinite]">
+                                SECURED
+                              </span>
+                            </div>
+                          </div>
+                        </div>
+
+                        {/* Quick Contact Grid - Highly Interactive Component */}
+                        <div id="quick-contact-grid-panel" className="bg-slate-950 p-3.5 rounded-xl border border-teal-900/40 space-y-3 bg-teal-950/5 text-left">
+                          <div className="flex items-center justify-between">
+                            <div className="flex flex-col">
+                              <span className="text-[10px] font-black uppercase text-teal-400 flex items-center gap-1.5">
+                                <Users className="w-3.5 h-3.5 text-teal-500" />
+                                Quick Contacts Grid
+                              </span>
+                              <span className="text-[8px] text-zinc-400 leading-tight mt-0.5">
+                                Simple popup form to instantly add, edit or remove responder details.
+                              </span>
+                            </div>
+                            <div className="flex gap-1.5 items-center shrink-0">
+                              <button
+                                type="button"
+                                onClick={handleExportContactsCSV}
+                                className="bg-slate-900 hover:bg-slate-850 text-slate-300 hover:text-white border border-slate-800 font-extrabold text-[8.5px] py-1 px-2 rounded-lg flex items-center gap-1 uppercase select-none transition-colors active:scale-95 cursor-pointer"
+                                title="Export all contacts as a downloadable CSV file to back up your data externally."
+                              >
+                                <Download className="w-3 h-3 text-teal-500" />
+                                <span>Export Backup</span>
+                              </button>
+                              <button
+                                type="button"
+                                onClick={openAddContactModal}
+                                className="bg-teal-600 hover:bg-teal-500 text-white font-extrabold text-[8.5px] py-1 px-2 rounded-lg flex items-center gap-1 uppercase select-none transition-colors active:scale-95 cursor-pointer"
+                              >
+                                <Plus className="w-3 h-3" />
+                                <span>Add</span>
+                              </button>
+                            </div>
+                          </div>
+
+                          {/* Real-time Contacts Search Input & Sorting Dropdown */}
+                          <div className="flex gap-1.5 items-center">
+                            <div className="relative flex-1">
+                              <Search className="absolute left-2.5 top-1/2 -translate-y-1/2 w-3 h-3 text-slate-500" />
+                              <input
+                                type="text"
+                                value={quickContactSearch}
+                                onChange={(e) => setQuickContactSearch(e.target.value)}
+                                placeholder="Search by name, phone, or group..."
+                                className="w-full bg-slate-900 border border-slate-800 rounded-lg pl-7.5 pr-6 py-1 text-[9px] text-white placeholder-slate-500 font-sans focus:outline-none focus:border-teal-500/65"
+                              />
+                              {quickContactSearch && (
+                                <button
+                                  type="button"
+                                  onClick={() => setQuickContactSearch('')}
+                                  className="absolute right-2 top-1/2 -translate-y-1/2 text-[9px] text-slate-400 hover:text-white cursor-pointer px-1 font-sans"
+                                >
+                                  ✕
+                                </button>
+                              )}
+                            </div>
+
+                            <select
+                              value={quickContactSortBy}
+                              onChange={(e) => setQuickContactSortBy(e.target.value as any)}
+                              className="bg-slate-900 border border-slate-800 rounded-lg px-2 py-1 text-[9px] text-zinc-300 font-sans focus:outline-none focus:border-teal-500/65 cursor-pointer max-w-[95px]"
+                              title="Sort Contacts"
+                            >
+                              <option value="none">Unsorted</option>
+                              <option value="name">Sort A-Z</option>
+                              <option value="group">Sort Group</option>
+                            </select>
+                          </div>
+
+                          <div className="grid grid-cols-2 gap-2 pt-1.5 border-t border-slate-900 max-h-[175px] overflow-y-auto pr-0.5">
+                            {(() => {
+                              const filtered = contacts.filter((c) => {
+                                const term = quickContactSearch.toLowerCase().trim();
+                                if (!term) return true;
+                                return (
+                                  c.name.toLowerCase().includes(term) ||
+                                  c.phone.includes(term) ||
+                                  (c.group || '').toLowerCase().includes(term)
+                                );
+                              });
+
+                              // Sort contacts based on chosen method
+                              if (quickContactSortBy === 'name') {
+                                filtered.sort((a, b) => a.name.localeCompare(b.name));
+                              } else if (quickContactSortBy === 'group') {
+                                filtered.sort((a, b) => (a.group || 'Other').localeCompare(b.group || 'Other'));
+                              }
+
+                              if (filtered.length === 0) {
+                                return (
+                                  <div className="col-span-2 text-center py-4 text-[9px] text-zinc-500 font-mono">
+                                    No matching contacts found
+                                  </div>
+                                );
+                              }
+
+                              return filtered.map((contact) => {
+                                const isGroupEnabled = settings.enabledGroups ? settings.enabledGroups.includes(contact.group || 'Other') : true;
+                                return (
+                                  <div
+                                    key={contact.id}
+                                    className={`p-2 rounded-lg border flex flex-col justify-between h-[74px] relative transition-all group ${
+                                      isGroupEnabled 
+                                        ? 'bg-slate-900/95 border-slate-800 hover:border-teal-500/50' 
+                                        : 'bg-slate-950/60 border-slate-900 opacity-60'
+                                    }`}
+                                  >
+                                    <div className="min-w-0">
+                                      <div className="flex items-center justify-between gap-1">
+                                        <span className="text-[9px] font-black text-slate-100 truncate flex-1 block">
+                                          {contact.name || 'Anonymous'}
+                                        </span>
+                                        <div className="flex items-center gap-1 shrink-0">
+                                          <span className={`text-[6px] font-extrabold uppercase px-1 rounded shrink-0 font-mono ${
+                                            contact.group === 'Family' ? 'bg-purple-950/80 text-purple-400 border border-purple-900/60' :
+                                            contact.group === 'Emergency Services' ? 'bg-blue-950/80 text-blue-400 border border-blue-900/60' :
+                                            contact.group === 'Police' ? 'bg-red-950/80 text-red-400 border border-red-900/60' :
+                                            'bg-zinc-950/80 text-zinc-400 border border-zinc-900/60'
+                                          }`}>
+                                            {contact.group || 'Other'}
+                                          </span>
+                                          
+                                          {/* Mini Action Dots Menu Trigger */}
+                                          <button
+                                            type="button"
+                                            onClick={() => setActiveQuickActionCardId(activeQuickActionCardId === contact.id ? null : contact.id)}
+                                            className="p-1 rounded bg-slate-950 hover:bg-slate-800 text-slate-400 hover:text-white border border-slate-850 cursor-pointer pointer-events-auto transition-colors"
+                                            title="Quick Actions Menu"
+                                          >
+                                            <MoreVertical className="w-2.5 h-2.5" />
+                                          </button>
+                                        </div>
+                                      </div>
+                                      <div className="flex items-center justify-between gap-1 mt-0.5">
+                                        <span className="text-[8px] font-mono text-zinc-400 truncate">
+                                          {contact.phone || 'No phone'}
+                                        </span>
+
+                                        {/* Silent Status Marker of Assigned Quick Action */}
+                                        {contact.quickAction && contact.quickAction !== 'none' && (
+                                          <span className="text-[6.5px] text-teal-400 font-mono font-black uppercase tracking-tight flex items-center gap-0.5" title={`Assigned: ${getQuickActionLabel(contact.quickAction)}`}>
+                                            ⚡{contact.quickAction === 'location' ? 'LOC' : contact.quickAction === 'call' ? 'CALL' : 'SMS'}
+                                          </span>
+                                        )}
+                                      </div>
+                                    </div>
+                                    
+                                    <div className="flex justify-between items-center gap-1 pt-1 mt-auto shrink-0 border-t border-slate-900">
+                                      {/* Immediate Trigger Shortcut Button */}
+                                      {contact.quickAction && contact.quickAction !== 'none' ? (
+                                        <button
+                                          type="button"
+                                          onClick={() => handleExecuteQuickAction(contact)}
+                                          className="text-[7.5px] font-black text-amber-400 hover:text-white flex items-center gap-0.5 px-1.5 py-0.5 bg-amber-950/40 hover:bg-amber-950 rounded border border-amber-900/40 hover:border-amber-700 transition-all cursor-pointer pointer-events-auto"
+                                          title={`Run shortcut: ${getQuickActionLabel(contact.quickAction)}`}
+                                        >
+                                          <Zap className="w-1.5 h-1.5 text-amber-400 animate-pulse" />
+                                          <span>Trigger</span>
+                                        </button>
+                                      ) : (
+                                        <span className="text-[6px] font-mono text-zinc-650 italic">No Quick Action</span>
+                                      )}
+
+                                      <div className="flex gap-1">
+                                        <button
+                                          type="button"
+                                          onClick={() => openEditContactModal(contact)}
+                                          className="text-[7.5px] font-bold text-teal-400 hover:text-white flex items-center gap-0.5 px-1 py-0.5 bg-slate-950 hover:bg-teal-950 rounded border border-slate-800 transition-colors pointer-events-auto cursor-pointer"
+                                          title="Edit Contact"
+                                        >
+                                          <Edit2 className="w-2 h-2" />
+                                          <span>Edit</span>
+                                        </button>
+                                        <button
+                                          type="button"
+                                          onClick={() => handleDeleteContact(contact.id, contact.name)}
+                                          className="text-[7.5px] font-bold text-red-400 hover:text-white flex items-center gap-0.5 px-1 py-0.5 bg-slate-950 hover:bg-red-950 rounded border border-slate-800 transition-colors pointer-events-auto cursor-pointer"
+                                          title="Delete Contact"
+                                        >
+                                          <Trash2 className="w-2 h-2" />
+                                        </button>
+                                      </div>
+                                    </div>
+
+                                    {/* Quick Actions Dropdown Overlay Card */}
+                                    {activeQuickActionCardId === contact.id && (
+                                      <div className="absolute right-1 top-6 z-40 bg-slate-950 border border-slate-700 rounded-lg shadow-2xl py-1 w-32 text-left animate-[fadeIn_0.1s_ease-out]">
+                                        <div className="px-1.5 py-1 border-b border-slate-850 text-[6.5px] uppercase font-black text-slate-400 tracking-wider">
+                                          Quick Action
+                                        </div>
+                                        
+                                        {contact.quickAction && contact.quickAction !== 'none' && (
+                                          <button
+                                            type="button"
+                                            onClick={() => {
+                                              handleExecuteQuickAction(contact);
+                                              setActiveQuickActionCardId(null);
+                                            }}
+                                            className="w-full text-left px-2 py-1 text-[7.5px] font-black text-amber-450 hover:bg-slate-900 flex items-center gap-1.5 cursor-pointer border-b border-slate-900"
+                                          >
+                                            <Zap className="w-1.5 h-1.5 text-amber-450 animate-pulse" />
+                                            <span>⚡ Execute: {contact.quickAction === 'location' ? 'Location' : contact.quickAction === 'call' ? 'Call' : 'Silent SMS'}</span>
+                                          </button>
+                                        )}
+
+                                        <button
+                                          type="button"
+                                          onClick={() => {
+                                            setContacts(prev => prev.map(c => c.id === contact.id ? { ...c, quickAction: 'location' } : c));
+                                            setActiveQuickActionCardId(null);
+                                            addLog('success', `⚡ Assigned "Send Live Location" quick action to ${contact.name}`);
+                                          }}
+                                          className={`w-full text-left px-2 py-1 text-[7px] hover:bg-slate-900 flex items-center gap-1 cursor-pointer ${contact.quickAction === 'location' ? 'text-teal-400 font-black' : 'text-slate-300'}`}
+                                        >
+                                          <Navigation className="w-1.5 h-1.5" />
+                                          <span>Set Location</span>
+                                        </button>
+                                        
+                                        <button
+                                          type="button"
+                                          onClick={() => {
+                                            setContacts(prev => prev.map(c => c.id === contact.id ? { ...c, quickAction: 'call' } : c));
+                                            setActiveQuickActionCardId(null);
+                                            addLog('success', `⚡ Assigned "Call Secure Priority" quick action to ${contact.name}`);
+                                          }}
+                                          className={`w-full text-left px-2 py-1 text-[7px] hover:bg-slate-900 flex items-center gap-1 cursor-pointer ${contact.quickAction === 'call' ? 'text-teal-400 font-black' : 'text-slate-300'}`}
+                                        >
+                                          <Phone className="w-1.5 h-1.5" />
+                                          <span>Set Priority Call</span>
+                                        </button>
+                                        
+                                        <button
+                                          type="button"
+                                          onClick={() => {
+                                            setContacts(prev => prev.map(c => c.id === contact.id ? { ...c, quickAction: 'sms' } : c));
+                                            setActiveQuickActionCardId(null);
+                                            addLog('success', `⚡ Assigned "Trigger Silent SMS" quick action to ${contact.name}`);
+                                          }}
+                                          className={`w-full text-left px-2 py-1 text-[7px] hover:bg-slate-900 flex items-center gap-1 cursor-pointer ${contact.quickAction === 'sms' ? 'text-teal-400 font-black' : 'text-slate-300'}`}
+                                        >
+                                          <Smartphone className="w-1.5 h-1.5" />
+                                          <span>Set Silent SMS</span>
+                                        </button>
+
+                                        <button
+                                          type="button"
+                                          onClick={() => {
+                                            setContacts(prev => prev.map(c => c.id === contact.id ? { ...c, quickAction: 'none' } : c));
+                                            setActiveQuickActionCardId(null);
+                                            addLog('info', `⚡ Cleared quick action assignment for ${contact.name}`);
+                                          }}
+                                          className="w-full text-left px-2 py-1 text-[6.5px] uppercase font-bold hover:bg-slate-900 text-slate-500 hover:text-red-400 border-t border-slate-900 mt-0.5 cursor-pointer"
+                                        >
+                                          ✕ Clear Action
+                                        </button>
+                                      </div>
+                                    )}
+                                  </div>
+                                );
+                              });
+                            })()}
+                          </div>
                         </div>
 
                         <button
@@ -1565,6 +3216,256 @@ export default function App() {
                           {holdProgress > 0 ? `HOLDING: ${Math.round(holdProgress)}%` : 'HOLD SOS 2S'}
                         </span>
                       </div>
+
+                      {/* Visual SOS Animation Overlay */}
+                      {selectedEmergency && (() => {
+                        const currentSosStyle = settings.sosStyle || 'Pulsing Red';
+                        
+                        // Style mappings
+                        let overlayClass = "absolute inset-0 bg-slate-950/95 z-50 flex flex-col justify-between p-4 overflow-hidden border-2 border-red-600/60 rounded-[28px] animate-fade-in";
+                        let ring1Class = "absolute w-44 h-44 rounded-full border-2 border-rose-500/50 pulse-ring-element pointer-events-none";
+                        let ring2Class = "absolute w-44 h-44 rounded-full border border-red-500/30 pulse-ring-element-delayed pointer-events-none";
+                        let targetCoreClass = "absolute w-28 h-28 rounded-full bg-rose-950/40 border border-rose-500/25 pointer-events-none";
+                        let beaconBtnClass = "relative w-24 h-24 rounded-full bg-red-600 hover:bg-red-500 border-4 border-slate-950 flex flex-col items-center justify-center text-center cursor-pointer transition-transform hover:scale-105 active:scale-95 shadow-2xl z-10";
+                        let beaconAnim = "beacon-glow 1.8s ease-in-out infinite";
+                        let sosTextClass = "text-[17px] font-black text-white leading-none tracking-widest animate-pulse";
+                        let labelText1Class = "text-[7.5px] font-mono font-black text-red-100 uppercase mt-1 tracking-tight leading-none";
+                        let labelText2Class = "text-[7px] font-mono text-white/70 uppercase tracking-tighter leading-none mt-0.5";
+                        
+                        let badgeClass = "inline-flex items-center gap-1.5 px-3 py-1 rounded-full bg-red-950/80 border border-red-500/50 text-red-400 text-[9px] font-black uppercase tracking-widest leading-none";
+                        let badgeDotClass = "w-1.5 h-1.5 rounded-full bg-red-500 animate-ping";
+                        let badgeLabelText = "ACTIVE DISTRESS SIGNAL BROADCASTING";
+                        let titleClass = "text-[20px] font-black text-rose-500 leading-tight mt-1 animate-pulse tracking-tight";
+                        let tickerContainerClass = "ticker-container rounded-lg shrink-0";
+                        
+                        let actionBtnClass = "w-full bg-rose-600 hover:bg-rose-500 text-white font-extrabold text-[11px] uppercase tracking-wider py-2.5 rounded-xl border-b-4 border-red-800 flex items-center justify-center gap-2 shadow-lg active:scale-95 transition-all cursor-pointer";
+                        let actionIconClass = "w-3.5 h-3.5 text-white animate-pulse";
+                        
+                        if (currentSosStyle === 'Strobe White') {
+                          overlayClass = "absolute inset-0 bg-black z-50 flex flex-col justify-between p-4 overflow-hidden border-2 border-white rounded-[28px] animate-[strobe-flash-bg_1s_infinite]";
+                          ring1Class = "absolute w-44 h-44 rounded-full border-2 border-white pulse-ring-element-strobe pointer-events-none";
+                          ring2Class = "absolute w-44 h-44 rounded-full border border-zinc-300 pulse-ring-element-delayed-strobe pointer-events-none";
+                          targetCoreClass = "absolute w-28 h-28 rounded-full bg-zinc-950 border border-zinc-650 pointer-events-none";
+                          beaconBtnClass = "relative w-24 h-24 rounded-full bg-white hover:bg-zinc-100 border-4 border-black flex flex-col items-center justify-center text-center cursor-pointer transition-transform hover:scale-105 active:scale-95 shadow-[0_0_35px_rgba(255,255,255,0.8)] z-10";
+                          beaconAnim = "beacon-strobe 0.4s ease-in-out infinite";
+                          sosTextClass = "text-[17px] font-black text-black leading-none tracking-widest animate-pulse";
+                          labelText1Class = "text-[7.5px] font-mono font-black text-zinc-900 uppercase mt-1 tracking-tight leading-none";
+                          labelText2Class = "text-[7px] font-mono text-zinc-700 uppercase tracking-tighter leading-none mt-0.5";
+                          
+                          badgeClass = "inline-flex items-center gap-1.5 px-3 py-1 rounded-full bg-zinc-900 border border-white text-white text-[9px] font-black uppercase tracking-widest leading-none";
+                          badgeDotClass = "w-1.5 h-1.5 rounded-full bg-white animate-ping";
+                          badgeLabelText = "STROBE EMERGENCY ENGAGED";
+                          titleClass = "text-[20px] font-black text-white leading-tight mt-1 animate-[strobe-text_0.4s_infinite] tracking-tight";
+                          tickerContainerClass = "ticker-container-strobe rounded-lg shrink-0";
+                          actionBtnClass = "w-full bg-white hover:bg-zinc-100 text-black font-extrabold text-[11px] uppercase tracking-wider py-2.5 rounded-xl border-b-4 border-zinc-300 flex items-center justify-center gap-2 shadow-lg active:scale-95 transition-all cursor-pointer";
+                          actionIconClass = "w-3.5 h-3.5 text-zinc-600 animate-pulse";
+                        } else if (currentSosStyle === 'Silent Fade') {
+                          overlayClass = "absolute inset-0 bg-zinc-950 z-50 flex flex-col justify-between p-4 overflow-hidden border border-zinc-900 rounded-[28px]";
+                          ring1Class = "absolute w-44 h-44 rounded-full border border-zinc-900/40 pulse-ring-element-silent pointer-events-none";
+                          ring2Class = "hidden pointer-events-none";
+                          targetCoreClass = "absolute w-28 h-28 rounded-full bg-zinc-950 border border-zinc-900/10 pointer-events-none";
+                          beaconBtnClass = "relative w-24 h-24 rounded-full bg-zinc-900 hover:bg-zinc-850 border border-zinc-800 flex flex-col items-center justify-center text-center cursor-pointer transition-transform hover:scale-105 active:scale-95 shadow-none z-10";
+                          beaconAnim = "beacon-silent 8s ease-in-out infinite";
+                          sosTextClass = "text-[17px] font-bold text-zinc-500 leading-none tracking-widest";
+                          labelText1Class = "text-[7.5px] font-mono text-zinc-600 mt-1 tracking-tight leading-none uppercase";
+                          labelText2Class = "text-[7px] font-mono text-zinc-750 uppercase tracking-tighter leading-none mt-0.5";
+                          
+                          badgeClass = "inline-flex items-center gap-1.5 px-3 py-0.5 rounded-full bg-zinc-950 border border-zinc-900 text-zinc-500 text-[9px] font-semibold tracking-widest leading-none";
+                          badgeDotClass = "w-1.5 h-1.5 rounded-full bg-zinc-800";
+                          badgeLabelText = "SILENT BROADCAST ACTIVE";
+                          titleClass = "text-[13px] font-bold text-zinc-600 leading-tight mt-1 tracking-wide text-center";
+                          tickerContainerClass = "ticker-container-silent rounded-lg shrink-0";
+                          actionBtnClass = "w-full bg-zinc-900 hover:bg-zinc-850 text-zinc-400 font-bold text-[10px] uppercase tracking-wider py-2 rounded-xl border border-zinc-800 flex items-center justify-center gap-2 shadow-sm active:scale-95 transition-all cursor-pointer";
+                          actionIconClass = "w-3 h-3 text-zinc-500";
+                        }
+                        
+                        return (
+                          <div className={overlayClass}>
+                            <style>{`
+                              @keyframes pulse-ring {
+                                0% { transform: scale(0.6); opacity: 0; }
+                                50% { opacity: 0.6; }
+                                100% { transform: scale(1.4); opacity: 0; }
+                              }
+                              @keyframes pulse-ring-strobe {
+                                0% { transform: scale(0.6); opacity: 0; }
+                                50% { opacity: 0.95; }
+                                100% { transform: scale(1.4); opacity: 0; }
+                              }
+                              @keyframes pulse-ring-silent {
+                                0% { transform: scale(0.85); opacity: 0; }
+                                50% { opacity: 0.15; }
+                                100% { transform: scale(1.15); opacity: 0; }
+                              }
+                              @keyframes ticker-scroll {
+                                0% { transform: translateX(0); }
+                                100% { transform: translateX(-50%); }
+                              }
+                              @keyframes beacon-glow {
+                                0%, 100% { opacity: 0.2; box-shadow: 0 0 10px rgba(239, 68, 68, 0.2); }
+                                55% { opacity: 0.9; box-shadow: 0 0 30px rgba(239, 68, 68, 0.8); }
+                              }
+                              @keyframes beacon-strobe {
+                                0%, 100% { box-shadow: 0 0 5px rgba(255,255,255,0.2); transform: scale(0.97); }
+                                50% { box-shadow: 0 0 40px rgba(255,255,255,1); transform: scale(1.03); }
+                              }
+                              @keyframes beacon-silent {
+                                0%, 100% { opacity: 0.6; }
+                                50% { opacity: 0.9; }
+                              }
+                              @keyframes strobe-flash-bg {
+                                0%, 100% { background-color: #000000; }
+                                50% { background-color: #1c1917; }
+                              }
+                              @keyframes strobe-text {
+                                0%, 100% { opacity: 0.3; }
+                                50% { opacity: 1; text-shadow: 0 0 10px rgba(255,255,255,0.9); }
+                              }
+                              
+                              .pulse-ring-element {
+                                animation: pulse-ring 3s cubic-bezier(0.215, 0.610, 0.355, 1) infinite;
+                              }
+                              .pulse-ring-element-delayed {
+                                animation: pulse-ring 3s cubic-bezier(0.215, 0.610, 0.355, 1) infinite;
+                                animation-delay: 1.5s;
+                              }
+                              .pulse-ring-element-strobe {
+                                animation: pulse-ring-strobe 1s cubic-bezier(0.1, 0.8, 0.3, 1) infinite;
+                              }
+                              .pulse-ring-element-delayed-strobe {
+                                animation: pulse-ring-strobe 1s cubic-bezier(0.1, 0.8, 0.3, 1) infinite;
+                                animation-delay: 0.5s;
+                              }
+                              .pulse-ring-element-silent {
+                                animation: pulse-ring-silent 6s ease-in-out infinite;
+                              }
+                              
+                              .ticker-inner {
+                                display: inline-block;
+                                animation: ticker-scroll 15s linear infinite;
+                                white-space: nowrap;
+                              }
+                              
+                              .ticker-container {
+                                overflow: hidden;
+                                white-space: nowrap;
+                                background: #991b1b;
+                                color: #ffffff;
+                                font-family: monospace;
+                                font-size: 11px;
+                                padding: 6px 0;
+                                font-weight: 900;
+                                letter-spacing: 0.15em;
+                                text-transform: uppercase;
+                                border-top: 1px solid rgba(255,255,255,0.2);
+                                border-bottom: 1px solid rgba(255,255,255,0.2);
+                                box-shadow: 0 4px 6px -1px rgb(0 0 0 / 0.1), 0 2px 4px -2px rgb(0 0 0 / 0.1);
+                              }
+                              
+                              .ticker-container-strobe {
+                                overflow: hidden;
+                                white-space: nowrap;
+                                background: #ffffff;
+                                color: #000000;
+                                font-family: monospace;
+                                font-size: 11px;
+                                padding: 6px 0;
+                                font-weight: 950;
+                                letter-spacing: 0.15em;
+                                text-transform: uppercase;
+                                border-top: 1px solid rgba(0,0,0,0.2);
+                                border-bottom: 1px solid rgba(0,0,0,0.2);
+                                box-shadow: 0 4px 12px rgba(255,255,255,0.2);
+                              }
+                              
+                              .ticker-container-silent {
+                                overflow: hidden;
+                                white-space: nowrap;
+                                background: #09090b;
+                                color: #3f3f46;
+                                font-family: monospace;
+                                font-size: 9px;
+                                padding: 4px 0;
+                                letter-spacing: 0.1em;
+                                text-transform: uppercase;
+                                border-top: 1px solid #18181b;
+                                border-bottom: 1px solid #18181b;
+                                opacity: 0.35;
+                              }
+                            `}</style>
+  
+                            {/* Header Section */}
+                            <div className="text-center mt-2">
+                              <div className={badgeClass}>
+                                <span className={badgeDotClass} />
+                                <span>{badgeLabelText}</span>
+                              </div>
+                              <h2 className={titleClass}>
+                                {currentSosStyle === 'Silent Fade' ? 'DISCREET BEACON IN PROCESS' : `🚨 ${selectedEmergency} ALERT ON 🚨`}
+                              </h2>
+                            </div>
+  
+                            {/* Center pulsing circular sonar visual feedback */}
+                            <div className="relative flex items-center justify-center h-48 w-full">
+                              {/* Wave Ring 1 */}
+                              <div className={ring1Class} />
+                              {/* Wave Ring 2 */}
+                              {currentSosStyle !== 'Silent Fade' && <div className={ring2Class} />}
+                              
+                              {/* Outer Pulse core background */}
+                              <div className={targetCoreClass} />
+                              
+                              {/* Action Core Button / Badge */}
+                              <div 
+                                onClick={() => {
+                                  // Direct entry to active emergency screen type
+                                  setCurrentScreen(ScreenType.EMERGENCY_SUB);
+                                }}
+                                style={{ animation: beaconAnim }}
+                                className={beaconBtnClass}
+                              >
+                                <span className={sosTextClass}>SOS</span>
+                                <span className={labelText1Class}>TAP CHASSIS</span>
+                                <span className={labelText2Class}>TO INTERACT</span>
+                              </div>
+                            </div>
+  
+                            {/* High-visibility rolling text ticker */}
+                            <div className={tickerContainerClass}>
+                              <div className="ticker-inner">
+                                <span>
+                                  ALERT SYSTEM TRANSMITTING SECURE COORDINATES • DURESS SMS BROADCAST ACTIVATED • CALL SIGNAL PROXIED • GPS BEACON CONTINUOUS • ACTIVE ROUTE THREAT MONITOR ONLINE • NANA SOS ACTIVE •&nbsp;
+                                </span>
+                                <span>
+                                  ALERT SYSTEM TRANSMITTING SECURE COORDINATES • DURESS SMS BROADCAST ACTIVATED • CALL SIGNAL PROXIED • GPS BEACON CONTINUOUS • ACTIVE ROUTE THREAT MONITOR ONLINE • NANA SOS ACTIVE •&nbsp;
+                                </span>
+                              </div>
+                            </div>
+  
+                            {/* Quick Action Navigation Buttons */}
+                            <div className="space-y-2 mb-2">
+                              <button
+                                onClick={() => setCurrentScreen(ScreenType.EMERGENCY_SUB)}
+                                className={actionBtnClass}
+                              >
+                                <Activity className={actionIconClass} />
+                                <span>Open Emergency Control Hub</span>
+                              </button>
+  
+                              <button
+                                onClick={() => {
+                                  setSelectedEmergency(null);
+                                  addLog('info', 'Secure stand down requested and verified via SOS Visual Overlay.');
+                                }}
+                                className="w-full bg-slate-900 hover:bg-slate-850 text-slate-400 hover:text-white font-black text-[9px] uppercase tracking-wider py-2 rounded-xl border border-slate-800/80 flex items-center justify-center gap-1 hover:border-red-500/30 transition-all cursor-pointer"
+                              >
+                                <XCircle className="w-3 h-3 text-red-500" />
+                                <span>Disarm & Terminate SOS Broadcast</span>
+                              </button>
+                            </div>
+                          </div>
+                        );
+                      })()}
 
                     </div>
                   )}
@@ -1666,6 +3567,37 @@ export default function App() {
                           />
                         </div>
 
+                        {/* SOS Overlay Animation Style Toggle */}
+                        <div className="bg-slate-950 p-3 rounded-xl border border-rose-950 flex flex-col gap-2 bg-red-950/5">
+                          <div className="flex flex-col">
+                            <span className="text-[10px] font-black uppercase text-red-400">🎨 SOS Animation Overlay Style</span>
+                            <span className="text-[8px] text-zinc-500 leading-tight font-sans">Choose the animation theme & visual behavior for active SOS distress events</span>
+                          </div>
+                          <div className="grid grid-cols-3 gap-1 pl-0.5 mt-1">
+                            {(['Pulsing Red', 'Strobe White', 'Silent Fade'] as const).map((styleOpt) => (
+                              <button
+                                key={styleOpt}
+                                type="button"
+                                onClick={() => {
+                                  setSettings({ ...settings, sosStyle: styleOpt });
+                                  addLog('info', `Config modified: SOS Animation Overlay theme changed to: ${styleOpt.toUpperCase()}`);
+                                }}
+                                className={`text-[8.5px] font-bold uppercase py-1.5 px-0.5 rounded-lg border transition-all text-center cursor-pointer ${
+                                  (settings.sosStyle || 'Pulsing Red') === styleOpt
+                                    ? styleOpt === 'Pulsing Red'
+                                      ? 'bg-rose-700 text-white border-red-500 shadow-md font-black'
+                                      : styleOpt === 'Strobe White'
+                                        ? 'bg-white text-black border-zinc-300 shadow-md font-black'
+                                        : 'bg-zinc-800 text-zinc-100 border-zinc-650 shadow-md font-black'
+                                    : 'bg-slate-900 text-zinc-400 border-slate-800 hover:text-white hover:border-zinc-700'
+                                }`}
+                              >
+                                {styleOpt}
+                              </button>
+                            ))}
+                          </div>
+                        </div>
+
                         {/* Silent GPS Mode Toggle Switch */}
                         <div className="bg-slate-950 p-3 rounded-xl border border-teal-950/85 flex justify-between items-center bg-teal-950/5">
                           <div className="flex flex-col pr-2">
@@ -1718,6 +3650,125 @@ export default function App() {
                             }}
                             className="w-4 h-4 accent-rose-500 cursor-pointer flex-shrink-0"
                           />
+                        </div>
+
+                        {/* Fake Call Simulation Panel */}
+                        <div className="bg-slate-950 p-3.5 rounded-xl border border-blue-900/60 space-y-3 bg-blue-950/5">
+                          <div className="flex flex-col">
+                            <span className="text-[10px] font-black uppercase text-blue-400 flex items-center gap-1.5">
+                              <span className="w-1.5 h-1.5 rounded-full bg-blue-500 inline-block animate-pulse" />
+                              Duress Deterrent: Fake Call Control
+                            </span>
+                            <span className="text-[8px] text-zinc-400 leading-tight mt-0.5">
+                              Simulate a highly realistic incoming phone call with ringtones and an active call screen to construct a perfect excuse to exit awkward or insecure situations safely.
+                            </span>
+                          </div>
+
+                          <div className="grid grid-cols-2 gap-2.5 pt-1.5 border-t border-slate-900">
+                            <div>
+                              <label className="text-[9px] uppercase font-bold text-zinc-400 block mb-1">Caller ID Name</label>
+                              <input
+                                type="text"
+                                value={fakeCallerName}
+                                onChange={(e) => setFakeCallerName(e.target.value)}
+                                placeholder="e.g. Safety Dispatcher, Mum"
+                                className="w-full bg-slate-900 border border-slate-800 rounded p-1.5 text-white font-mono text-[10px] focus:border-blue-500 focus:outline-none"
+                              />
+                            </div>
+                            <div>
+                              <label className="text-[9px] uppercase font-bold text-zinc-400 block mb-1">Select Ringtone</label>
+                              <select
+                                value={fakeCallRingtone}
+                                onChange={(e) => setFakeCallRingtone(e.target.value)}
+                                className="w-full bg-slate-900 border border-slate-800 rounded p-1.5 text-white font-mono text-[10px] focus:border-blue-500 focus:outline-none"
+                              >
+                                <option value="Modern">🔔 Modern Chime</option>
+                                <option value="Classic">☎️ Classic Bell</option>
+                                <option value="Marimba">🎵 Marimba Arpeggio</option>
+                                <option value="Silent">📳 Silent Vibration</option>
+                              </select>
+                            </div>
+                          </div>
+
+                          <div className="grid grid-cols-2 gap-2.5">
+                            <div>
+                              <label className="text-[9px] uppercase font-bold text-zinc-400 block mb-1">Delay Scheduler</label>
+                              <div className="flex gap-1">
+                                <select
+                                  value={fakeCallSelectedSchedule}
+                                  onChange={(e) => {
+                                    const val = e.target.value;
+                                    setFakeCallSelectedSchedule(val);
+                                    if (val !== '0' && val !== 'custom') {
+                                      handleScheduleDelay(parseInt(val, 10), fakeCallerName);
+                                    }
+                                  }}
+                                  className="flex-1 bg-slate-900 border border-slate-800 rounded p-1.5 text-white font-mono text-[10px] focus:border-blue-500 focus:outline-none"
+                                >
+                                  <option value="0">Immediate Trigger</option>
+                                  <option value="5">In 5 Seconds</option>
+                                  <option value="30">In 30 Seconds</option>
+                                  <option value="60">In 1 Minute</option>
+                                  <option value="300">In 5 Minutes</option>
+                                  <option value="600">In 10 Minutes</option>
+                                  <option value="custom">Specific Time</option>
+                                </select>
+                              </div>
+                            </div>
+
+                            {fakeCallSelectedSchedule === 'custom' ? (
+                              <div>
+                                <label className="text-[9px] uppercase font-bold text-zinc-400 block mb-1">Specific Time</label>
+                                <div className="flex gap-1 items-center">
+                                  <input
+                                    type="time"
+                                    value={fakeCallTimePickerTime}
+                                    onChange={(e) => {
+                                      setFakeCallTimePickerTime(e.target.value);
+                                      setFakeCallScheduledTime(e.target.value);
+                                      addLog('info', `🕒 [Schedule] Configured specific time fake call for ${e.target.value} with "${fakeCallerName}" Caller ID and "${fakeCallRingtone}" Ringtone.`);
+                                    }}
+                                    className="flex-1 bg-slate-900 border border-slate-800 rounded p-1 text-white font-mono text-[9px] focus:border-blue-500 focus:outline-none"
+                                  />
+                                  {fakeCallScheduledTime && (
+                                    <button
+                                      type="button"
+                                      onClick={() => {
+                                        setFakeCallScheduledTime('');
+                                        setFakeCallTimePickerTime('');
+                                        addLog('info', '🕒 [Schedule] Cancelled specific time scheduled fake call.');
+                                      }}
+                                      className="text-xs text-red-500 hover:text-red-400 font-bold px-1"
+                                      title="Cancel Schedule"
+                                    >
+                                      ✕
+                                    </button>
+                                  )}
+                                </div>
+                              </div>
+                            ) : (
+                              <div className="flex items-end">
+                                <button
+                                  type="button"
+                                  onClick={() => {
+                                    triggerFakeCall(fakeCallerName || 'Safety Dispatcher');
+                                    setCurrentScreen(ScreenType.HOME);
+                                  }}
+                                  className="w-full bg-blue-600 hover:bg-blue-500 border-b-2 border-blue-800 text-white font-extrabold text-[10px] py-2 px-3 rounded-lg flex items-center justify-center gap-1 uppercase transition-all"
+                                >
+                                  <PhoneCall className="w-3.5 h-3.5 animate-pulse" />
+                                  <span>Trigger Now</span>
+                                </button>
+                              </div>
+                            )}
+                          </div>
+
+                          {fakeCallScheduledTime && (
+                            <div className="text-[8px] text-blue-400 font-mono bg-blue-950/40 p-1.5 rounded border border-blue-900/30 flex items-center justify-between">
+                              <span>📅 Scheduled for: <span className="font-bold underline">{fakeCallScheduledTime}</span></span>
+                              <span className="animate-pulse">Waiting...</span>
+                            </div>
+                          )}
                         </div>
 
                         {/* Battery-Efficiency Toggles (Battery < 20%) */}
@@ -1790,6 +3841,55 @@ export default function App() {
                               className="w-4 h-4 accent-emerald-500 cursor-pointer flex-shrink-0"
                             />
                           </div>
+
+                          {/* Intelligent Adaptive Drain Settings Panel */}
+                          <div className="pt-2 border-t border-slate-900">
+                            <div className="flex justify-between items-center">
+                              <label className="flex flex-col cursor-pointer select-none pr-2">
+                                <span className="text-[10px] font-bold text-teal-400 flex items-center gap-1">
+                                  ⚡ Intelligent Adaptive Drain (Gemini AI)
+                                </span>
+                                <span className="text-[8px] text-zinc-500 leading-tight">Learn user activity patterns using Gemini to dynamically optimize GPS and radios</span>
+                              </label>
+                              <input
+                                type="checkbox"
+                                checked={settings.adaptiveDrainEnabled || false}
+                                onChange={(e) => {
+                                  const val = e.target.checked;
+                                  setSettings({ ...settings, adaptiveDrainEnabled: val });
+                                  addLog('info', `🤖 Eco Config: Intelligent Adaptive Drain mode toggled to: ${val ? 'ACTIVE' : 'INACTIVE'}`);
+                                }}
+                                className="w-4 h-4 accent-teal-500 cursor-pointer flex-shrink-0"
+                              />
+                            </div>
+
+                            {settings.adaptiveDrainEnabled && (
+                              <div className="bg-slate-900 border border-teal-950 p-2.5 rounded-lg space-y-2 mt-2">
+                                <div className="flex justify-between text-[7px] font-mono leading-none">
+                                  <span className="text-teal-400">GEMINI STATUS</span>
+                                  <span className="font-bold text-teal-300">ONLINE</span>
+                                </div>
+                                <div className="flex justify-between text-[7.5px] font-mono leading-none text-slate-400">
+                                  <span>PREDICTED EXHAUSTION TIMELINE</span>
+                                  <span className="text-zinc-250 font-extrabold">{settings.adaptiveDrainTimeline}</span>
+                                </div>
+                                <div className="flex justify-between text-[7.5px] font-mono leading-none text-slate-400">
+                                  <span>GPS SCAN FREQUENCY</span>
+                                  <span className="text-teal-400 font-extrabold">{settings.adaptiveDrainGpsInterval ?? 45} seconds</span>
+                                </div>
+                                <div className="flex justify-between text-[7.5px] font-mono leading-none text-slate-400">
+                                  <span>RADIO DUTY THROT</span>
+                                  <span className={`font-bold ${settings.adaptiveDrainRadioThrottled ? 'text-amber-400' : 'text-emerald-400'}`}>
+                                    {settings.adaptiveDrainRadioThrottled ? 'ENFORCED (THROTTLED)' : 'NOMINAL'}
+                                  </span>
+                                </div>
+                                <div className="p-1.5 rounded bg-slate-950 font-sans text-left text-[7.5px] leading-relaxed text-zinc-400 border border-teal-950">
+                                  <span className="font-mono text-[6.5px] text-teal-450 uppercase block font-bold mb-0.5">Gemini Current Strategy Analysis:</span>
+                                  {settings.adaptiveDrainPrediction}
+                                </div>
+                              </div>
+                            )}
+                          </div>
                         </div>
 
                         {/* Outgoing Alert Group Filtering */}
@@ -1803,7 +3903,7 @@ export default function App() {
                           </div>
                           
                           <div className="grid grid-cols-2 gap-2 mt-1">
-                            {['Family', 'Emergency Services', 'Police', 'Other'].map((groupName) => {
+                            {Array.from(new Set(['Family', 'Emergency Services', 'Police', 'Other', ...contacts.map(c => c.group).filter(Boolean)])).map((groupName) => {
                               const isChecked = settings.enabledGroups.includes(groupName);
                               return (
                                 <label
@@ -1966,6 +4066,7 @@ export default function App() {
                       liveShareUrl={liveShareUrl}
                       shareTimeLeft={shareTimeLeft}
                       onGenerateLiveShare={handleGenerateLiveShare}
+                      onUpdateContacts={setContacts}
                       onAddFileToMemory={(newFile) => {
                         setFolders((prev) => {
                           return prev.map((fld) => {
@@ -2023,6 +4124,145 @@ export default function App() {
                     />
                   )}
 
+                  {isContactModalOpen && (
+                    <div className="absolute inset-0 bg-slate-950/80 backdrop-blur-md flex items-center justify-center p-4 z-50 animate-[fadeIn_0.15s_ease-out]">
+                      <div className="bg-slate-900 border border-slate-700 p-5 rounded-2xl w-full max-w-[280px] shadow-2xl relative space-y-4">
+                        <div className="flex flex-col text-left">
+                          <span className="text-xs font-black uppercase text-teal-400 tracking-wider">
+                            {editingContact ? '⚙️ Edit Contact' : '👤 New Contact'}
+                          </span>
+                          <span className="text-[8px] text-zinc-400 mt-0.5 leading-tight">
+                            Define emergency telemetry recipients. Set proper telephone prefixes for carrier SMS simulation.
+                          </span>
+                        </div>
+
+                        <div className="space-y-3 pr-0.5 text-left text-[10px]">
+                          <div>
+                            <label className="text-[8px] uppercase font-bold text-zinc-400 block mb-1">Full Name</label>
+                            <input
+                              type="text"
+                              value={contactFormName}
+                              onChange={(e) => setContactFormName(e.target.value)}
+                              placeholder="e.g. Nana K. Oppong"
+                              className="w-full bg-slate-950 border border-slate-800 rounded-lg p-2 text-white font-mono text-[10px] focus:border-teal-500 focus:outline-none"
+                            />
+                          </div>
+
+                          <div>
+                            <label className="text-[8px] uppercase font-bold text-zinc-400 block mb-1">Phone Number</label>
+                            <input
+                              type="text"
+                              value={contactFormPhone}
+                              onChange={(e) => setContactFormPhone(e.target.value)}
+                              placeholder="e.g. +233244111222"
+                              className="w-full bg-slate-950 border border-slate-800 rounded-lg p-2 text-white font-mono text-[10px] focus:border-teal-500 focus:outline-none"
+                            />
+                          </div>
+
+                          <div>
+                            <label className="text-[8px] uppercase font-bold text-zinc-400 block mb-1">Email (Optional)</label>
+                            <input
+                              type="email"
+                              value={contactFormEmail}
+                              onChange={(e) => setContactFormEmail(e.target.value)}
+                              placeholder="e.g. oppong@rescue.org"
+                              className="w-full bg-slate-950 border border-slate-800 rounded-lg p-2 text-white font-mono text-[10px] focus:border-teal-500 focus:outline-none"
+                            />
+                          </div>
+
+                          <div>
+                            <label className="text-[8px] uppercase font-bold text-zinc-400 block mb-1">WhatsApp (Optional)</label>
+                            <input
+                              type="text"
+                              value={contactFormWhatsApp}
+                              onChange={(e) => setContactFormWhatsApp(e.target.value)}
+                              placeholder="e.g. Same as Phone"
+                              className="w-full bg-slate-950 border border-slate-800 rounded-lg p-2 text-white font-mono text-[10px] focus:border-teal-500 focus:outline-none"
+                            />
+                          </div>
+
+                          <div>
+                            <label className="text-[8px] uppercase font-bold text-zinc-400 block mb-1">Group Category</label>
+                            {(() => {
+                              const defaultGroups = ['Family', 'Emergency Services', 'Police', 'Other'];
+                              const existingCustomGroups = Array.from(new Set(
+                                contacts.map(c => c.group).filter(g => g && !defaultGroups.includes(g))
+                              ));
+                              return (
+                                <>
+                                  <select
+                                    value={contactFormGroup}
+                                    onChange={(e) => {
+                                      const val = e.target.value;
+                                      setContactFormGroup(val);
+                                      if (val !== '__CUSTOM__') {
+                                        setCustomGroupInput('');
+                                      }
+                                    }}
+                                    className="w-full bg-slate-950 border border-slate-800 rounded-lg p-2 text-white font-mono text-[10px] focus:border-teal-500 focus:outline-none cursor-pointer"
+                                  >
+                                    <option value="Family">👨‍👩‍👦 Family</option>
+                                    <option value="Emergency Services">🚑 Emergency Services</option>
+                                    <option value="Police">👮 Police</option>
+                                    <option value="Other">💼 Other</option>
+                                    {existingCustomGroups.map(g => (
+                                      <option key={g} value={g}>👤 {g}</option>
+                                    ))}
+                                    <option value="__CUSTOM__">✍️ + Create New Group...</option>
+                                  </select>
+
+                                  {contactFormGroup === '__CUSTOM__' && (
+                                    <div className="mt-2 animate-[fadeIn_0.15s_ease-out]">
+                                      <label className="text-[8px] uppercase font-bold text-teal-400 block mb-1">New Custom Group Name</label>
+                                      <input
+                                        type="text"
+                                        value={customGroupInput}
+                                        onChange={(e) => setCustomGroupInput(e.target.value)}
+                                        placeholder="e.g. Coast Guard"
+                                        className="w-full bg-slate-950 border border-slate-800 rounded-lg p-2 text-white font-mono text-[10px] focus:border-teal-500 focus:outline-none"
+                                      />
+                                    </div>
+                                  )}
+                                </>
+                              );
+                            })()}
+                          </div>
+
+                          <div>
+                            <label className="text-[8px] uppercase font-bold text-zinc-400 block mb-1">Assigned Quick Action</label>
+                            <select
+                              value={contactFormQuickAction}
+                              onChange={(e) => setContactFormQuickAction(e.target.value as any)}
+                              className="w-full bg-slate-950 border border-slate-800 rounded-lg p-2 text-white font-mono text-[10px] focus:border-teal-500 focus:outline-none"
+                            >
+                              <option value="none">⚠️ None (Standby)</option>
+                              <option value="location">📡 Send Live Location</option>
+                              <option value="call">📞 Call Secure Priority</option>
+                              <option value="sms">💬 Trigger Silent SMS</option>
+                            </select>
+                          </div>
+                        </div>
+
+                        <div className="flex gap-2.5 pt-1.5 border-t border-slate-800/80">
+                          <button
+                            type="button"
+                            onClick={() => setIsContactModalOpen(false)}
+                            className="flex-1 bg-slate-800 hover:bg-slate-700 text-slate-300 font-bold text-[9px] py-1.5 rounded-lg uppercase tracking-wide cursor-pointer text-center"
+                          >
+                            Cancel
+                          </button>
+                          <button
+                            type="button"
+                            onClick={handleSaveContact}
+                            className="flex-1 bg-teal-650 hover:bg-teal-555 text-white font-black text-[9px] py-1.5 rounded-lg uppercase tracking-wider cursor-pointer text-center shadow-lg"
+                          >
+                            Save
+                          </button>
+                        </div>
+                      </div>
+                    </div>
+                  )}
+
                 </div>
 
                 {/* Smartphone Casing Home Swipe bar */}
@@ -2066,6 +4306,7 @@ export default function App() {
                 addLog('warning', '💤 [Privacy Simulation] Simulated 5-minute inactivity. Device lockdown triggered.');
                 triggerDuressSms('LOCK');
               }}
+              onAddLog={addLog}
             />
           </div>
 
