@@ -6,6 +6,10 @@ export interface Contact {
   whatsApp: string;
   group: string;
   quickAction?: 'location' | 'call' | 'sms' | 'none';
+  profilePhoto?: string;
+  lastContacted?: string;
+  alertFrequency?: number;
+  tags?: string[];
 }
 
 export interface PredefinedMessages {

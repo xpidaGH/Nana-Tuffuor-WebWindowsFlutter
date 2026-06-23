@@ -4,7 +4,7 @@ import {
   AlertTriangle, Navigation, Battery, Smartphone, SmartphoneNfc, Wifi, Bluetooth, Languages,
   HelpCircle, VolumeX, RefreshCw, XCircle, Users, Check, ExternalLink, ShieldCheck, Camera, HelpCircle as HelpIcon,
   Phone, PhoneOff, User, Music, Clock, Calendar, MicOff, Volume2, BarChart2, Activity, Plus, Trash2, Edit2, Search,
-  MoreVertical, Zap, Download
+  MoreVertical, Zap, Download, Upload, Pin, PinOff, Mail, History, QrCode, FileJson
 } from 'lucide-react';
 import {
   ResponsiveContainer,
@@ -23,6 +23,7 @@ import {
   Contact, PredefinedMessages, GeneralSettings, FileItem, DeviceMode, ScreenType, EmergencyType, LogEntry, RecentAlert
 } from './types';
 import { i18nTranslations, languagesList } from './data/i18n';
+import jsQR from 'jsqr';
 import MapContainer from './components/MapContainer';
 import EmergencySubPage from './components/EmergencySubPage';
 import RedAlertSubPage from './components/RedAlertSubPage';
@@ -79,15 +80,33 @@ export default function App() {
       }
     }
     return [
-      { id: '1', name: 'Nana K. Oppong', phone: '+233244112233', email: 'oppong@grandrespond.org', whatsApp: '+233244111222', group: 'Family', quickAction: 'location' },
-      { id: '2', name: 'Dr. Evelyn Mensah', phone: '+233204998877', email: 'mensah.evelyn@healthrescue.com', whatsApp: '+233204998877', group: 'Emergency Services', quickAction: 'call' },
-      { id: '3', name: 'Inspector Arthur', phone: '+233271100223', email: 'arthur.crimesec@police.gov', whatsApp: '+233271100223', group: 'Police', quickAction: 'sms' },
+      { id: '1', name: 'Nana K. Oppong', phone: '+233244112233', email: 'oppong@grandrespond.org', whatsApp: '+233244111222', group: 'Family', quickAction: 'location', lastContacted: '2026-06-21T18:00:00-07:00', alertFrequency: 14, tags: ['Primary', 'Uncle'] },
+      { id: '2', name: 'Dr. Evelyn Mensah', phone: '+233204998877', email: 'mensah.evelyn@healthrescue.com', whatsApp: '+233204998877', group: 'Emergency Services', quickAction: 'call', lastContacted: '2026-06-22T04:19:00-07:00', alertFrequency: 8, tags: ['On-Call', 'Physician'] },
+      { id: '3', name: 'Inspector Arthur', phone: '+233271100223', email: 'arthur.crimesec@police.gov', whatsApp: '+233271100223', group: 'Police', quickAction: 'sms', lastContacted: '2026-06-19T10:30:00-07:00', alertFrequency: 2, tags: ['Station-1', 'Liaison'] },
     ];
   });
 
   useEffect(() => {
     localStorage.setItem('nanasos_contacts_list', JSON.stringify(contacts));
   }, [contacts]);
+
+  // Contact Pinning and Context Menu States
+  const [pinnedContactIds, setPinnedContactIds] = useState<string[]>(() => {
+    const saved = localStorage.getItem('nanasos_pinned_contacts_list');
+    return saved ? JSON.parse(saved) : [];
+  });
+
+  useEffect(() => {
+    localStorage.setItem('nanasos_pinned_contacts_list', JSON.stringify(pinnedContactIds));
+  }, [pinnedContactIds]);
+
+  const [contactContextMenu, setContactContextMenu] = useState<{
+    contact: Contact;
+    clientX: number;
+    clientY: number;
+  } | null>(null);
+
+  const [historySelectedContact, setHistorySelectedContact] = useState<Contact | null>(null);
 
   // Contact Form Popup dialog states
   const [isContactModalOpen, setIsContactModalOpen] = useState(false);
@@ -99,9 +118,272 @@ export default function App() {
   const [contactFormGroup, setContactFormGroup] = useState<string>('Family');
   const [customGroupInput, setCustomGroupInput] = useState('');
   const [quickContactSearch, setQuickContactSearch] = useState('');
-  const [quickContactSortBy, setQuickContactSortBy] = useState<'none' | 'name' | 'group'>('none');
+  const [quickContactSortBy, setQuickContactSortBy] = useState<'none' | 'name' | 'group' | 'lastContacted' | 'alertFrequency'>('none');
   const [contactFormQuickAction, setContactFormQuickAction] = useState<'location' | 'call' | 'sms' | 'none'>('none');
   const [activeQuickActionCardId, setActiveQuickActionCardId] = useState<string | null>(null);
+  const [deleteConfirmContact, setDeleteConfirmContact] = useState<Contact | null>(null);
+  const [qrShareContact, setQrShareContact] = useState<Contact | null>(null);
+  const [selectedGroupFilter, setSelectedGroupFilter] = useState<string>('All');
+  const [selectedPriorities, setSelectedPriorities] = useState<string[]>(['High', 'Medium', 'Low']);
+  const [isPriorityDropdownOpen, setIsPriorityDropdownOpen] = useState(false);
+  const [selectedContactIds, setSelectedContactIds] = useState<string[]>([]);
+  const [isBulkAssignModalOpen, setIsBulkAssignModalOpen] = useState(false);
+
+  // New telemetry metrics input states for contacts
+  const [contactFormAlertFrequency, setContactFormAlertFrequency] = useState<number>(0);
+  const [contactFormLastContacted, setContactFormLastContacted] = useState<string>('');
+
+  // QR Scan Reader states
+  const [isQrScannerOpen, setIsQrScannerOpen] = useState(false);
+  const [qrScanError, setQrScanError] = useState<string | null>(null);
+  const scannerVideoRef = useRef<HTMLVideoElement | null>(null);
+  const scannerCanvasRef = useRef<HTMLCanvasElement | null>(null);
+  const scannerStreamRef = useRef<MediaStream | null>(null);
+  const scannerAnimationRef = useRef<number | null>(null);
+
+  // Parse contact card data (vCard, simple JSON, block text etc)
+  const parseQRData = (data: string) => {
+    let name = '';
+    let phone = '';
+    let email = '';
+
+    if (data.includes('BEGIN:VCARD')) {
+      const lines = data.split(/\r?\n/);
+      for (const line of lines) {
+        if (line.startsWith('FN:')) {
+          name = line.slice(3).trim();
+        } else if (line.startsWith('TEL:')) {
+          phone = line.slice(4).trim();
+        } else if (line.startsWith('EMAIL:')) {
+          email = line.slice(6).trim();
+        } else if (line.includes(':') && (line.toUpperCase().includes('FN') || line.toUpperCase().includes('TEL') || line.toUpperCase().includes('EMAIL'))) {
+          // Handle fields like TEL;TYPE=CELL:+233...
+          const colonIdx = line.indexOf(':');
+          const keyRaw = line.substring(0, colonIdx).toUpperCase();
+          const val = line.substring(colonIdx + 1).trim();
+          if (keyRaw.startsWith('FN') || keyRaw.includes(';FN')) {
+            name = val;
+          } else if (keyRaw.startsWith('TEL') || keyRaw.includes(';TEL')) {
+            phone = val;
+          } else if (keyRaw.startsWith('EMAIL') || keyRaw.includes(';EMAIL')) {
+            email = val;
+          }
+        }
+      }
+    } else {
+      // Fallback: If it is simple JSON
+      try {
+        const obj = JSON.parse(data);
+        name = obj.name || obj.fullName || '';
+        phone = obj.phone || obj.telephone || obj.tel || '';
+        email = obj.email || '';
+      } catch (e) {
+        // Fallback: If it is text lines with key-value or raw text
+        const lines = data.split(/\n/);
+        for (const line of lines) {
+          const lower = line.toLowerCase();
+          const colonIdx = line.indexOf(':');
+          if (colonIdx !== -1) {
+            const key = lower.substring(0, colonIdx).trim();
+            const val = line.substring(colonIdx + 1).trim();
+            if (key === 'name' || key === 'fn' || key === 'fullname') {
+              name = val;
+            } else if (key === 'phone' || key === 'tel' || key === 'telephone') {
+              phone = val;
+            } else if (key === 'email') {
+              email = val;
+            }
+          }
+        }
+        // If still empty, maybe it's just plain text or CSV lines
+        if (!name && !phone) {
+          if (lines.length >= 2) {
+            name = lines[0].trim();
+            phone = lines[1].trim();
+            if (lines[2]) email = lines[2].trim();
+          } else {
+            name = 'Scanned Contact';
+            phone = data.trim();
+          }
+        }
+      }
+    }
+
+    return { name, phone, email };
+  };
+
+  const startQrScanner = async () => {
+    setQrScanError(null);
+    setIsQrScannerOpen(true);
+    // Wait for the modal dialog viewport elements to render
+    setTimeout(async () => {
+      try {
+        const stream = await navigator.mediaDevices.getUserMedia({
+          video: { facingMode: 'environment', width: { ideal: 480 }, height: { ideal: 480 } }
+        });
+        scannerStreamRef.current = stream;
+        if (scannerVideoRef.current) {
+          scannerVideoRef.current.srcObject = stream;
+          scannerVideoRef.current.setAttribute("playsinline", "true");
+          await scannerVideoRef.current.play();
+        }
+        
+        // Start decoding frame stream
+        scannerAnimationRef.current = requestAnimationFrame(tickQrScanner);
+      } catch (err) {
+        console.error("Error accessing camera for QR scanning:", err);
+        setQrScanError("Unable to access front/back camera. Make sure you have authorized camera permissions.");
+        addLog('warning', "📷 Failed to trigger camera feed for QR decoding. Please permit camera access.");
+      }
+    }, 150);
+  };
+
+  const stopQrScanner = () => {
+    if (scannerAnimationRef.current) {
+      cancelAnimationFrame(scannerAnimationRef.current);
+      scannerAnimationRef.current = null;
+    }
+    if (scannerStreamRef.current) {
+      scannerStreamRef.current.getTracks().forEach(track => track.stop());
+      scannerStreamRef.current = null;
+    }
+    if (scannerVideoRef.current) {
+      scannerVideoRef.current.srcObject = null;
+    }
+    setIsQrScannerOpen(false);
+  };
+
+  const tickQrScanner = () => {
+    if (scannerVideoRef.current && scannerVideoRef.current.readyState === scannerVideoRef.current.HAVE_ENOUGH_DATA) {
+      const video = scannerVideoRef.current;
+      const canvas = scannerCanvasRef.current;
+      if (canvas) {
+        const ctx = canvas.getContext('2d');
+        if (ctx) {
+          canvas.width = video.videoWidth;
+          canvas.height = video.videoHeight;
+          ctx.drawImage(video, 0, 0, canvas.width, canvas.height);
+          const imageData = ctx.getImageData(0, 0, canvas.width, canvas.height);
+          
+          let decodedResult = null;
+          try {
+            decodedResult = jsQR(imageData.data, imageData.width, imageData.height, {
+              inversionAttempts: "dontInvert",
+            });
+          } catch (err) {
+            console.error("jsQR scan issue: ", err);
+          }
+          
+          if (decodedResult && decodedResult.data) {
+            // Stop camera immediately
+            stopQrScanner();
+            
+            // Clear any error states
+            setQrScanError(null);
+
+            // Parse and add contact record
+            const parsed = parseQRData(decodedResult.data);
+            if (parsed.name && parsed.phone) {
+              const newId = Math.random().toString(36).substring(2, 9);
+              const newContactItem: Contact = {
+                id: newId,
+                name: parsed.name,
+                phone: parsed.phone,
+                email: parsed.email || 'covert@rescueops.net',
+                whatsApp: parsed.phone,
+                group: 'Family',
+                quickAction: 'none',
+                alertFrequency: 0,
+                tags: ['Scanned', 'QR']
+              };
+              setContacts(prev => [...prev, newContactItem]);
+              addLog('success', `📲 Decoded QR successfully! Created new contact: "${parsed.name}" (${parsed.phone}) added to Family group.`);
+            } else {
+              addLog('warning', "⚠️ Unable to parse valid Name or Phone details from decoded contact QR.");
+            }
+            return;
+          }
+        }
+      }
+    }
+    // Loop
+    scannerAnimationRef.current = requestAnimationFrame(tickQrScanner);
+  };
+
+  // Safe scanner component unmount cleanup
+  useEffect(() => {
+    return () => {
+      if (scannerStreamRef.current) {
+        scannerStreamRef.current.getTracks().forEach(track => track.stop());
+      }
+      if (scannerAnimationRef.current) {
+        cancelAnimationFrame(scannerAnimationRef.current);
+      }
+    };
+  }, []);
+
+  // Profile photo camera states
+  const [contactFormProfilePhoto, setContactFormProfilePhoto] = useState<string>('');
+  const [contactFormTags, setContactFormTags] = useState<string[]>([]);
+  const [tagInputText, setTagInputText] = useState('');
+  const [isCameraActive, setIsCameraActive] = useState(false);
+  const videoRef = useRef<HTMLVideoElement | null>(null);
+  const streamRef = useRef<MediaStream | null>(null);
+
+  const startCamera = async () => {
+    try {
+      setIsCameraActive(true);
+      const stream = await navigator.mediaDevices.getUserMedia({
+        video: { width: { ideal: 300 }, height: { ideal: 300 }, facingMode: 'user' }
+      });
+      streamRef.current = stream;
+      if (videoRef.current) {
+        videoRef.current.srcObject = stream;
+      }
+    } catch (err) {
+      console.error("Error accessing camera:", err);
+      addLog('warning', "📷 Failed to access camera. Please confirm camera permissions in your browser.");
+      setIsCameraActive(false);
+    }
+  };
+
+  const stopCamera = () => {
+    if (streamRef.current) {
+      streamRef.current.getTracks().forEach(track => track.stop());
+      streamRef.current = null;
+    }
+    if (videoRef.current) {
+      videoRef.current.srcObject = null;
+    }
+    setIsCameraActive(false);
+  };
+
+  const capturePhoto = () => {
+    if (videoRef.current) {
+      const canvas = document.createElement('canvas');
+      canvas.width = 150;
+      canvas.height = 150;
+      const ctx = canvas.getContext('2d');
+      if (ctx) {
+        ctx.drawImage(videoRef.current, 0, 0, 150, 150);
+        const dataUrl = canvas.toDataURL('image/jpeg', 0.85);
+        setContactFormProfilePhoto(dataUrl);
+        addLog('success', "📷 Contact profile photo captured successfully using camera!");
+        stopCamera();
+      }
+    }
+  };
+
+  // Close camera on modal close
+  useEffect(() => {
+    if (!isContactModalOpen) {
+      if (streamRef.current) {
+        streamRef.current.getTracks().forEach(track => track.stop());
+        streamRef.current = null;
+      }
+      setIsCameraActive(false);
+    }
+  }, [isContactModalOpen]);
 
   const openAddContactModal = () => {
     setEditingContact(null);
@@ -112,6 +394,11 @@ export default function App() {
     setContactFormGroup('Family');
     setCustomGroupInput('');
     setContactFormQuickAction('none');
+    setContactFormProfilePhoto('');
+    setContactFormTags([]);
+    setTagInputText('');
+    setContactFormAlertFrequency(0);
+    setContactFormLastContacted('');
     setIsContactModalOpen(true);
   };
 
@@ -122,6 +409,11 @@ export default function App() {
     setContactFormEmail(contact.email || '');
     setContactFormWhatsApp(contact.whatsApp || '');
     setContactFormQuickAction(contact.quickAction || 'none');
+    setContactFormProfilePhoto(contact.profilePhoto || '');
+    setContactFormTags(contact.tags || []);
+    setTagInputText('');
+    setContactFormAlertFrequency(contact.alertFrequency || 0);
+    setContactFormLastContacted(contact.lastContacted || '');
     
     const defaults = ['Family', 'Emergency Services', 'Police', 'Other'];
     if (defaults.includes(contact.group || '')) {
@@ -162,7 +454,11 @@ export default function App() {
         email: contactFormEmail.trim(),
         whatsApp: contactFormWhatsApp.trim() || contactFormPhone.trim(),
         group: finalGroup,
-        quickAction: contactFormQuickAction
+        quickAction: contactFormQuickAction,
+        profilePhoto: contactFormProfilePhoto,
+        alertFrequency: contactFormAlertFrequency,
+        lastContacted: contactFormLastContacted || undefined,
+        tags: contactFormTags
       } : c));
       addLog('success', `👤 Emergency contact details updated: "${contactFormName}" under group "${finalGroup}"`);
     } else {
@@ -175,7 +471,11 @@ export default function App() {
         email: contactFormEmail.trim() || 'covert@rescueops.net',
         whatsApp: contactFormWhatsApp.trim() || contactFormPhone.trim(),
         group: finalGroup,
-        quickAction: contactFormQuickAction
+        quickAction: contactFormQuickAction,
+        profilePhoto: contactFormProfilePhoto,
+        alertFrequency: contactFormAlertFrequency,
+        lastContacted: contactFormLastContacted || undefined,
+        tags: contactFormTags
       };
       setContacts(prev => [...prev, newContactItem]);
       addLog('success', `👤 Registered new emergency responder: "${contactFormName}" (${contactFormPhone}) under group "${finalGroup}" with quick action: ${getQuickActionLabel(contactFormQuickAction)}`);
@@ -188,6 +488,39 @@ export default function App() {
   const handleDeleteContact = (id: string, name: string) => {
     setContacts(prev => prev.filter(c => c.id !== id));
     addLog('warning', `👤 Contact "${name}" was deleted from registered responders.`);
+  };
+
+  const handleDownloadContactQR = async (contact: Contact) => {
+    try {
+      addLog('info', `⏳ Generating downloadable QR Code for "${contact.name}"...`);
+      const qrUrl = `https://api.qrserver.com/v1/create-qr-code/?size=300x300&color=2dd4bf&bgcolor=020617&data=${encodeURIComponent(
+        `BEGIN:VCARD\nVERSION:3.0\nFN:${contact.name}\nTEL:${contact.phone || ''}\nEMAIL:${contact.email || ''}\nEND:VCARD`
+      )}`;
+      const response = await fetch(qrUrl);
+      const blob = await response.blob();
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement('a');
+      a.href = url;
+      a.download = `${contact.name.replace(/\s+/g, '_')}_QR.png`;
+      document.body.appendChild(a);
+      a.click();
+      document.body.removeChild(a);
+      URL.revokeObjectURL(url);
+      addLog('success', `💾 QR Code downloaded successfully for "${contact.name}".`);
+    } catch (error) {
+      console.error("Error downloading QR: ", error);
+      addLog('warning', `⚠️ Unable to download QR image. Initiating direct file download.`);
+      const vcardText = `BEGIN:VCARD\nVERSION:3.0\nFN:${contact.name}\nTEL:${contact.phone || ''}\nEMAIL:${contact.email || ''}\nEND:VCARD`;
+      const blob = new Blob([vcardText], { type: 'text/vcard' });
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement('a');
+      a.href = url;
+      a.download = `${contact.name.replace(/\s+/g, '_')}.vcf`;
+      document.body.appendChild(a);
+      a.click();
+      document.body.removeChild(a);
+      URL.revokeObjectURL(url);
+    }
   };
 
   const handleExportContactsCSV = () => {
@@ -234,6 +567,28 @@ export default function App() {
     addLog('success', `📥 Contacts backup compiled and exported successfully to user device: "${filename}"`);
   };
 
+  const handleExportSelectedContactsJSON = (selectedIds: string[]) => {
+    if (selectedIds.length === 0) {
+      addLog('warning', `⚠️ Export cancelled: No emergency contacts are currently selected.`);
+      return;
+    }
+
+    const selectedContacts = contacts.filter(c => selectedIds.includes(c.id));
+    const jsonContent = JSON.stringify(selectedContacts, null, 2);
+    const blob = new Blob([jsonContent], { type: 'application/json' });
+    const url = URL.createObjectURL(blob);
+    const link = document.createElement('a');
+    const filename = `nanasos_contacts_export_${new Date().toISOString().slice(0, 10)}.json`;
+    link.setAttribute('href', url);
+    link.setAttribute('download', filename);
+    link.style.visibility = 'hidden';
+    document.body.appendChild(link);
+    link.click();
+    document.body.removeChild(link);
+
+    addLog('success', `💾 Exported data for ${selectedContacts.length} selected contacts as JSON: "${filename}"`);
+  };
+
   const getQuickActionLabel = (action?: 'location' | 'call' | 'sms' | 'none') => {
     switch (action) {
       case 'location': return 'Send Live Location';
@@ -258,6 +613,18 @@ export default function App() {
       const customMessage = settings.predefinedMessages.general || 'GENERAL SOS INCIDENT FIRED.';
       addLog('alert', `💬 [Covert Dispatch] Carrier outbound SMS simulation transmitted silently to ${contact.name} (${contact.phone}): "${customMessage}"`);
     }
+
+    // Automatically update last contacted time and increment alert frequency
+    setContacts(prev => prev.map(c => {
+      if (c.id === contact.id) {
+        return {
+          ...c,
+          lastContacted: new Date().toISOString(),
+          alertFrequency: (c.alertFrequency || 0) + 1
+        };
+      }
+      return c;
+    }));
   };
 
   const isPowerSaveScheduleActive = (): boolean => {
@@ -1793,6 +2160,7 @@ export default function App() {
 
               {/* The Phone Glass Screen Panel View */}
               <div 
+                id="smartphone-screen-content"
                 className={`h-full w-full bg-slate-900 text-slate-105 flex flex-col pt-5 relative transition-all duration-500 ${
                   settings.panicMode ? 'pointer-events-none' : ''
                 }`}
@@ -2869,47 +3237,57 @@ export default function App() {
 
                         {/* Quick Contact Grid - Highly Interactive Component */}
                         <div id="quick-contact-grid-panel" className="bg-slate-950 p-3.5 rounded-xl border border-teal-900/40 space-y-3 bg-teal-950/5 text-left">
-                          <div className="flex items-center justify-between">
-                            <div className="flex flex-col">
-                              <span className="text-[10px] font-black uppercase text-teal-400 flex items-center gap-1.5">
-                                <Users className="w-3.5 h-3.5 text-teal-500" />
-                                Quick Contacts Grid
-                              </span>
-                              <span className="text-[8px] text-zinc-400 leading-tight mt-0.5">
-                                Simple popup form to instantly add, edit or remove responder details.
-                              </span>
+                          <div className="flex flex-col gap-2.5 border-b border-slate-900/60 pb-2.5">
+                            <div className="flex items-center justify-between">
+                              <div className="flex flex-col">
+                                <span className="text-[10px] font-black uppercase text-teal-400 flex items-center gap-1.5">
+                                  <Users className="w-3.5 h-3.5 text-teal-500" />
+                                  Quick Contacts Grid
+                                </span>
+                                <span className="text-[8px] text-zinc-400 leading-tight mt-0.5">
+                                  Simple popup form to instantly add, edit or remove responder details.
+                                </span>
+                              </div>
+                              <div className="flex gap-1.5 items-center shrink-0">
+                                <button
+                                  type="button"
+                                  onClick={handleExportContactsCSV}
+                                  className="bg-slate-900 hover:bg-slate-850 text-slate-300 hover:text-white border border-slate-800 font-extrabold text-[8.5px] py-1 px-2 rounded-lg flex items-center gap-1 uppercase select-none transition-colors active:scale-95 cursor-pointer"
+                                  title="Export all contacts as a downloadable CSV file to back up your data externally."
+                                >
+                                  <Download className="w-3 h-3 text-teal-500" />
+                                  <span>Export Backup</span>
+                                </button>
+                                <button
+                                  type="button"
+                                  onClick={startQrScanner}
+                                  className="bg-amber-600/90 hover:bg-amber-500 text-white font-extrabold text-[8.5px] py-1 px-2 rounded-lg flex items-center gap-1 uppercase select-none transition-colors active:scale-95 cursor-pointer"
+                                  title="Scan a vCard QR code using your webcam to register a new contact instantaneously."
+                                >
+                                  <QrCode className="w-3 h-3" />
+                                  <span>Scan QR</span>
+                                </button>
+                                <button
+                                  type="button"
+                                  onClick={openAddContactModal}
+                                  className="bg-teal-600 hover:bg-teal-500 text-white font-extrabold text-[8.5px] py-1 px-2 rounded-lg flex items-center gap-1 uppercase select-none transition-colors active:scale-95 cursor-pointer"
+                                >
+                                  <Plus className="w-3 h-3" />
+                                  <span>Add</span>
+                                </button>
+                              </div>
                             </div>
-                            <div className="flex gap-1.5 items-center shrink-0">
-                              <button
-                                type="button"
-                                onClick={handleExportContactsCSV}
-                                className="bg-slate-900 hover:bg-slate-850 text-slate-300 hover:text-white border border-slate-800 font-extrabold text-[8.5px] py-1 px-2 rounded-lg flex items-center gap-1 uppercase select-none transition-colors active:scale-95 cursor-pointer"
-                                title="Export all contacts as a downloadable CSV file to back up your data externally."
-                              >
-                                <Download className="w-3 h-3 text-teal-500" />
-                                <span>Export Backup</span>
-                              </button>
-                              <button
-                                type="button"
-                                onClick={openAddContactModal}
-                                className="bg-teal-600 hover:bg-teal-500 text-white font-extrabold text-[8.5px] py-1 px-2 rounded-lg flex items-center gap-1 uppercase select-none transition-colors active:scale-95 cursor-pointer"
-                              >
-                                <Plus className="w-3 h-3" />
-                                <span>Add</span>
-                              </button>
-                            </div>
-                          </div>
 
-                          {/* Real-time Contacts Search Input & Sorting Dropdown */}
-                          <div className="flex gap-1.5 items-center">
-                            <div className="relative flex-1">
-                              <Search className="absolute left-2.5 top-1/2 -translate-y-1/2 w-3 h-3 text-slate-500" />
+                            {/* Persistent 'Quick Search' filter & dynamic sorting inside the header */}
+                            <div className="relative">
+                              <Search className="absolute left-2.5 top-1/2 -translate-y-1/2 w-3 h-3 text-teal-500" />
                               <input
                                 type="text"
                                 value={quickContactSearch}
                                 onChange={(e) => setQuickContactSearch(e.target.value)}
-                                placeholder="Search by name, phone, or group..."
-                                className="w-full bg-slate-900 border border-slate-800 rounded-lg pl-7.5 pr-6 py-1 text-[9px] text-white placeholder-slate-500 font-sans focus:outline-none focus:border-teal-500/65"
+                                placeholder="Quick Search contacts by name, phone, group, or custom tags..."
+                                className="w-full bg-slate-900 border border-slate-800 rounded-lg pl-7.5 pr-6 py-1 text-[8.5px] text-white placeholder-slate-500 font-sans focus:outline-none focus:border-teal-500/65"
+                                title="Enter terms to immediately filter active contacts"
                               />
                               {quickContactSearch && (
                                 <button
@@ -2922,36 +3300,194 @@ export default function App() {
                               )}
                             </div>
 
-                            <select
-                              value={quickContactSortBy}
-                              onChange={(e) => setQuickContactSortBy(e.target.value as any)}
-                              className="bg-slate-900 border border-slate-800 rounded-lg px-2 py-1 text-[9px] text-zinc-300 font-sans focus:outline-none focus:border-teal-500/65 cursor-pointer max-w-[95px]"
-                              title="Sort Contacts"
-                            >
-                              <option value="none">Unsorted</option>
-                              <option value="name">Sort A-Z</option>
-                              <option value="group">Sort Group</option>
-                            </select>
+                            {/* Dropdowns row: Sorting and Priority Multi-select */}
+                            <div className="flex gap-1.5 items-center justify-between">
+                              {/* Custom Multi-select Dropdown Filter for Priority */}
+                              <div className="relative">
+                                <button
+                                  type="button"
+                                  onClick={() => setIsPriorityDropdownOpen(!isPriorityDropdownOpen)}
+                                  className="bg-slate-900 border border-slate-800 hover:border-teal-500/40 rounded-lg px-2 py-1 text-[8.5px] text-zinc-300 hover:text-white font-sans flex items-center justify-between gap-1 w-[165px] h-[23px] cursor-pointer transition-colors"
+                                  title="Filter by Contact Priority level"
+                                >
+                                  <div className="flex items-center gap-1 truncate max-w-[135px]">
+                                    <span className={`w-1.5 h-1.5 rounded-full ${selectedPriorities.length > 0 ? 'bg-teal-400 animate-pulse' : 'bg-zinc-600'}`}></span>
+                                    <span className="truncate">Priority: {selectedPriorities.length === 3 ? 'All Levels' : selectedPriorities.length === 0 ? 'None selected' : selectedPriorities.join(', ')}</span>
+                                  </div>
+                                  <span className="text-[6.5px] font-mono text-zinc-550">▼</span>
+                                </button>
+                                
+                                {isPriorityDropdownOpen && (
+                                  <>
+                                    <div 
+                                      className="fixed inset-0 z-40" 
+                                      onClick={() => setIsPriorityDropdownOpen(false)}
+                                    />
+                                    <div className="absolute left-0 mt-1 w-[165px] bg-slate-900 border border-slate-800 rounded-lg shadow-2xl py-1.5 z-55 text-left animate-[zoomIn_0.08s_ease-out]">
+                                      <div className="px-2.5 py-1 border-b border-slate-850 text-[7px] font-black uppercase text-teal-400 tracking-wider">
+                                        Priority Levels Filter
+                                      </div>
+                                      <div className="py-1 space-y-0.5 animate-[fadeIn_0.1s_ease-out]">
+                                        {['High', 'Medium', 'Low'].map((level) => {
+                                          const isChecked = selectedPriorities.includes(level);
+                                          const count = contacts.filter((c) => {
+                                            const freq = c.alertFrequency || 0;
+                                            const priority = freq >= 10 ? 'High' : (freq >= 5 ? 'Medium' : 'Low');
+                                            return priority === level && (selectedGroupFilter === 'All' || (c.group || 'Other') === selectedGroupFilter);
+                                          }).length;
+                                          
+                                          let colorClass = 'text-emerald-400 bg-emerald-950/40';
+                                          if (level === 'High') colorClass = 'text-red-400 bg-red-950/40';
+                                          else if (level === 'Medium') colorClass = 'text-amber-500 bg-amber-950/40';
+
+                                          return (
+                                            <label
+                                              key={level}
+                                              className="flex items-center justify-between px-2.5 py-1 hover:bg-slate-800/80 cursor-pointer select-none transition-colors group"
+                                            >
+                                              <div className="flex items-center gap-1.5">
+                                                <input
+                                                  type="checkbox"
+                                                  checked={isChecked}
+                                                  onChange={() => {
+                                                    if (isChecked) {
+                                                      setSelectedPriorities(prev => prev.filter(p => p !== level));
+                                                    } else {
+                                                      setSelectedPriorities(prev => [...prev, level]);
+                                                    }
+                                                  }}
+                                                  className="rounded bg-slate-950 border-slate-800 accent-teal-500 focus:ring-0 focus:ring-offset-0 w-2.5 h-2.5 cursor-pointer"
+                                                />
+                                                <span className={`text-[8px] font-bold ${isChecked ? 'text-zinc-200' : 'text-zinc-500 group-hover:text-zinc-300'}`}>
+                                                  {level} Priority
+                                                </span>
+                                              </div>
+                                              <span className={`text-[6.5px] px-1 py-0.2 rounded font-mono ${colorClass}`}>
+                                                {count}
+                                              </span>
+                                            </label>
+                                          );
+                                        })}
+                                      </div>
+                                      <div className="flex justify-between items-center px-2.5 pt-1.5 mt-1 border-t border-slate-850">
+                                        <button
+                                          type="button"
+                                          onClick={() => setSelectedPriorities(['High', 'Medium', 'Low'])}
+                                          className="text-[6.5px] text-teal-400 hover:text-teal-300 font-extrabold uppercase transition-colors"
+                                        >
+                                          All
+                                        </button>
+                                        <button
+                                          type="button"
+                                          onClick={() => setSelectedPriorities([])}
+                                          className="text-[6.5px] text-zinc-500 hover:text-zinc-300 font-extrabold uppercase transition-colors"
+                                        >
+                                          Reset
+                                        </button>
+                                      </div>
+                                    </div>
+                                  </>
+                                )}
+                              </div>
+
+                              <div className="flex items-center gap-1.5">
+                                <label className="text-[7.5px] uppercase font-bold text-zinc-500 font-mono">Sort:</label>
+                                <select
+                                  value={quickContactSortBy}
+                                  onChange={(e) => setQuickContactSortBy(e.target.value as any)}
+                                  className="bg-slate-900 border border-slate-800 rounded-lg px-2 py-1 text-[8.5px] text-zinc-300 font-sans focus:outline-none focus:border-teal-500/65 cursor-pointer max-w-[95px] h-[23px]"
+                                  title="Sort Contacts"
+                                >
+                                  <option value="none">Default</option>
+                                  <option value="name">A-Z Name</option>
+                                  <option value="group">Group Type</option>
+                                  <option value="lastContacted">Most Recent</option>
+                                  <option value="alertFrequency">Alert Freq</option>
+                                </select>
+                              </div>
+                            </div>
+                          </div>
+
+                          {/* Horizontal Emergency Group Filters */}
+                          <div 
+                            id="emergency-group-tabs-filter" 
+                            className="flex items-center gap-1 overflow-x-auto pb-1.5 scrollbar-none"
+                            style={{ scrollbarWidth: 'none', msOverflowStyle: 'none' }}
+                          >
+                            {['All', 'Family', 'Emergency Services', 'Police', 'Other', ...(() => {
+                              const uniqueCustom = new Set(contacts.map(c => c.group).filter(Boolean));
+                              uniqueCustom.delete('Family');
+                              uniqueCustom.delete('Emergency Services');
+                              uniqueCustom.delete('Police');
+                              uniqueCustom.delete('Other');
+                              return Array.from(uniqueCustom);
+                            })()].map((group) => {
+                              const isSelected = selectedGroupFilter === group;
+                              const matchingCount = contacts.filter(c => group === 'All' || (c.group || 'Other') === group).length;
+                              return (
+                                <button
+                                  key={group}
+                                  type="button"
+                                  onClick={() => setSelectedGroupFilter(group)}
+                                  className={`px-2 py-1 text-[7.5px] font-black uppercase tracking-wider rounded-md border whitespace-nowrap transition-all duration-150 cursor-pointer flex items-center gap-1 ${
+                                    isSelected
+                                      ? 'bg-teal-950/80 text-teal-400 border-teal-500/80 shadow-sm shadow-teal-500/20'
+                                      : 'bg-slate-900 border-slate-800 hover:text-slate-200 hover:border-slate-750'
+                                  }`}
+                                >
+                                  <span>{group}</span>
+                                  <span className={`text-[6.5px] px-1 rounded-full ${
+                                    isSelected ? 'bg-teal-900 text-teal-300 font-black' : 'bg-slate-950 text-slate-500'
+                                  }`}>
+                                    {matchingCount}
+                                  </span>
+                                </button>
+                              );
+                            })}
                           </div>
 
                           <div className="grid grid-cols-2 gap-2 pt-1.5 border-t border-slate-900 max-h-[175px] overflow-y-auto pr-0.5">
                             {(() => {
                               const filtered = contacts.filter((c) => {
                                 const term = quickContactSearch.toLowerCase().trim();
-                                if (!term) return true;
-                                return (
+                                const freq = c.alertFrequency || 0;
+                                const priority = freq >= 10 ? 'High' : (freq >= 5 ? 'Medium' : 'Low');
+                                const matchesPriority = selectedPriorities.includes(priority);
+
+                                if (!matchesPriority) return false;
+
+                                const matchesSearch = !term || (
                                   c.name.toLowerCase().includes(term) ||
                                   c.phone.includes(term) ||
-                                  (c.group || '').toLowerCase().includes(term)
+                                  (c.group || '').toLowerCase().includes(term) ||
+                                  (c.tags && c.tags.some(tag => tag.toLowerCase().includes(term)))
                                 );
+
+                                if (selectedGroupFilter === 'All') return matchesSearch;
+                                const contactGroup = c.group || 'Other';
+                                return matchesSearch && contactGroup === selectedGroupFilter;
                               });
 
-                              // Sort contacts based on chosen method
-                              if (quickContactSortBy === 'name') {
-                                filtered.sort((a, b) => a.name.localeCompare(b.name));
-                              } else if (quickContactSortBy === 'group') {
-                                filtered.sort((a, b) => (a.group || 'Other').localeCompare(b.group || 'Other'));
-                              }
+                              // Sort contacts based on chosen method, keeping pinned ones ALWAYS on top
+                              filtered.sort((a, b) => {
+                                const aPinned = pinnedContactIds.includes(a.id);
+                                const bPinned = pinnedContactIds.includes(b.id);
+                                if (aPinned && !bPinned) return -1;
+                                if (!aPinned && bPinned) return 1;
+
+                                if (quickContactSortBy === 'name') {
+                                  return a.name.localeCompare(b.name);
+                                } else if (quickContactSortBy === 'group') {
+                                  return (a.group || 'Other').localeCompare(b.group || 'Other');
+                                } else if (quickContactSortBy === 'lastContacted') {
+                                  const dateA = a.lastContacted ? new Date(a.lastContacted).getTime() : 0;
+                                  const dateB = b.lastContacted ? new Date(b.lastContacted).getTime() : 0;
+                                  return dateB - dateA; // descending
+                                } else if (quickContactSortBy === 'alertFrequency') {
+                                  return (b.alertFrequency || 0) - (a.alertFrequency || 0); // descending
+                                }
+                                return 0;
+                              });
 
                               if (filtered.length === 0) {
                                 return (
@@ -2963,20 +3499,170 @@ export default function App() {
 
                               return filtered.map((contact) => {
                                 const isGroupEnabled = settings.enabledGroups ? settings.enabledGroups.includes(contact.group || 'Other') : true;
+                                const isContactPinned = pinnedContactIds.includes(contact.id);
                                 return (
                                   <div
                                     key={contact.id}
-                                    className={`p-2 rounded-lg border flex flex-col justify-between h-[74px] relative transition-all group ${
+                                    onContextMenu={(e) => {
+                                      e.preventDefault();
+                                      const container = document.getElementById('smartphone-screen-content');
+                                      let x = 120;
+                                      let y = 200;
+                                      if (container) {
+                                        const rect = container.getBoundingClientRect();
+                                        x = Math.max(10, Math.min(rect.width - 130, e.clientX - rect.left));
+                                        y = Math.max(10, Math.min(rect.height - 120, e.clientY - rect.top));
+                                      }
+                                      setContactContextMenu({
+                                        contact,
+                                        clientX: x,
+                                        clientY: y
+                                      });
+                                    }}
+                                    onTouchStart={(e) => {
+                                      const touch = e.touches[0];
+                                      const cx = touch.clientX;
+                                      const cy = touch.clientY;
+                                      const timer = setTimeout(() => {
+                                        const container = document.getElementById('smartphone-screen-content');
+                                        let x = 120;
+                                        let y = 200;
+                                        if (container) {
+                                          const rect = container.getBoundingClientRect();
+                                          x = Math.max(10, Math.min(rect.width - 130, cx - rect.left));
+                                          y = Math.max(10, Math.min(rect.height - 120, cy - rect.top));
+                                        }
+                                        setContactContextMenu({
+                                          contact,
+                                          clientX: x,
+                                          clientY: y
+                                        });
+                                      }, 600);
+                                      (e.currentTarget as any)._longPressTimer = timer;
+                                    }}
+                                    onTouchEnd={(e) => {
+                                      if ((e.currentTarget as any)._longPressTimer) {
+                                        clearTimeout((e.currentTarget as any)._longPressTimer);
+                                      }
+                                    }}
+                                    onTouchMove={(e) => {
+                                      if ((e.currentTarget as any)._longPressTimer) {
+                                        clearTimeout((e.currentTarget as any)._longPressTimer);
+                                      }
+                                    }}
+                                    onMouseDown={(e) => {
+                                      const cx = e.clientX;
+                                      const cy = e.clientY;
+                                      const timer = setTimeout(() => {
+                                        const container = document.getElementById('smartphone-screen-content');
+                                        let x = 120;
+                                        let y = 200;
+                                        if (container) {
+                                          const rect = container.getBoundingClientRect();
+                                          x = Math.max(10, Math.min(rect.width - 130, cx - rect.left));
+                                          y = Math.max(10, Math.min(rect.height - 120, cy - rect.top));
+                                        }
+                                        setContactContextMenu({
+                                          contact,
+                                          clientX: x,
+                                          clientY: y
+                                        });
+                                      }, 600);
+                                      (e.currentTarget as any)._mouseHoldTimer = timer;
+                                    }}
+                                    onMouseUp={(e) => {
+                                      if ((e.currentTarget as any)._mouseHoldTimer) {
+                                        clearTimeout((e.currentTarget as any)._mouseHoldTimer);
+                                      }
+                                    }}
+                                    onMouseLeave={(e) => {
+                                      if ((e.currentTarget as any)._mouseHoldTimer) {
+                                        clearTimeout((e.currentTarget as any)._mouseHoldTimer);
+                                      }
+                                    }}
+                                    className={`p-2 rounded-lg border flex flex-col justify-between min-h-[118px] h-auto pb-1.5 relative transition-all group select-none ${
                                       isGroupEnabled 
-                                        ? 'bg-slate-900/95 border-slate-800 hover:border-teal-500/50' 
+                                        ? isContactPinned
+                                          ? 'bg-slate-900 border-amber-500/40 hover:border-amber-500 shadow-md shadow-amber-955/5 ring-1 ring-amber-500/10'
+                                          : 'bg-slate-900/95 border-slate-800 hover:border-teal-500/50' 
                                         : 'bg-slate-950/60 border-slate-900 opacity-60'
                                     }`}
                                   >
                                     <div className="min-w-0">
                                       <div className="flex items-center justify-between gap-1">
-                                        <span className="text-[9px] font-black text-slate-100 truncate flex-1 block">
-                                          {contact.name || 'Anonymous'}
-                                        </span>
+                                        <div className="flex items-center gap-1 min-w-0 flex-1">
+                                          <input
+                                            type="checkbox"
+                                            checked={selectedContactIds.includes(contact.id)}
+                                            onChange={(e) => {
+                                              e.stopPropagation();
+                                              const cid = contact.id;
+                                              if (selectedContactIds.includes(cid)) {
+                                                setSelectedContactIds(prev => prev.filter(id => id !== cid));
+                                              } else {
+                                                setSelectedContactIds(prev => [...prev, cid]);
+                                              }
+                                            }}
+                                            className="w-3 h-3 rounded border border-slate-700 bg-slate-950 text-teal-500 focus:ring-0 focus:ring-offset-0 cursor-pointer accent-teal-600 shrink-0 transition-opacity"
+                                            onClick={(e) => e.stopPropagation()}
+                                          />
+                                          <div className="relative group/avatar shrink-0 select-none">
+                                            <div className="w-6 h-6 rounded-full overflow-hidden border border-slate-700 bg-slate-950 flex items-center justify-center relative shadow-inner">
+                                              {contact.profilePhoto ? (
+                                                <img 
+                                                  src={contact.profilePhoto} 
+                                                  alt="" 
+                                                  className="w-full h-full object-cover" 
+                                                  referrerPolicy="no-referrer"
+                                                />
+                                              ) : (
+                                                <User className="w-3 h-3 text-zinc-400" />
+                                              )}
+                                            </div>
+                                            {/* Hover Upload Label Button Overlay */}
+                                            <label 
+                                              className="absolute -bottom-0.5 -right-0.5 w-3 h-3 rounded-full bg-slate-950 hover:bg-teal-950 border border-slate-800 hover:border-teal-500/50 text-slate-400 hover:text-teal-400 flex items-center justify-center shadow-md transition-all cursor-pointer pointer-events-auto shrink-0"
+                                              title="Upload profile photo from local files"
+                                              onClick={(e) => e.stopPropagation()}
+                                            >
+                                              <Upload className="w-1.5 h-1.5 shrink-0" />
+                                              <input
+                                                type="file"
+                                                accept="image/*"
+                                                className="hidden"
+                                                onChange={(e) => {
+                                                  const file = e.target.files?.[0];
+                                                  if (file) {
+                                                    const reader = new FileReader();
+                                                    reader.onloadend = () => {
+                                                      const dataUrl = reader.result as string;
+                                                      setContacts(prev => prev.map(c => c.id === contact.id ? { ...c, profilePhoto: dataUrl } : c));
+                                                      addLog('success', `👤 Profile photo uploaded successfully for responder "${contact.name}".`);
+                                                    };
+                                                    reader.readAsDataURL(file);
+                                                  }
+                                                }}
+                                              />
+                                            </label>
+                                          </div>
+                                          <span className="text-[9px] font-black text-slate-100 truncate flex-1 block flex items-center gap-1">
+                                            {isContactPinned && (
+                                              <Pin className="w-2 h-2 text-amber-500 fill-amber-500 shrink-0 transform -rotate-45" title="Pinned to top" />
+                                            )}
+                                            <span className="truncate block leading-none">
+                                              <span className="truncate block font-black">{contact.name || 'Anonymous'}</span>
+                                              {contact.tags && contact.tags.length > 0 && (
+                                                <span className="flex flex-wrap gap-0.5 mt-0.5 overflow-hidden max-h-[16px] leading-none select-none">
+                                                  {contact.tags.map((tag) => (
+                                                    <span key={tag} className="text-[5.5px] font-black uppercase bg-teal-955/80 border border-teal-900/50 text-teal-400 px-1 rounded-full whitespace-nowrap leading-none py-0.5">
+                                                      {tag}
+                                                    </span>
+                                                  ))}
+                                                </span>
+                                              )}
+                                            </span>
+                                          </span>
+                                        </div>
                                         <div className="flex items-center gap-1 shrink-0">
                                           <span className={`text-[6px] font-extrabold uppercase px-1 rounded shrink-0 font-mono ${
                                             contact.group === 'Family' ? 'bg-purple-950/80 text-purple-400 border border-purple-900/60' :
@@ -2984,7 +3670,24 @@ export default function App() {
                                             contact.group === 'Police' ? 'bg-red-950/80 text-red-400 border border-red-900/60' :
                                             'bg-zinc-950/80 text-zinc-400 border border-zinc-900/60'
                                           }`}>
-                                            {contact.group || 'Other'}
+                                            {(() => {
+                                              const g = (contact.group || '').toLowerCase();
+                                              const icon = g.includes('family') ? (
+                                                <Users className="w-2 h-2 text-purple-400 shrink-0" />
+                                              ) : g.includes('emergency') || g.includes('medical') || g.includes('hospital') || g.includes('health') || g.includes('rescue') ? (
+                                                <Activity className="w-2 h-2 text-blue-400 shrink-0" />
+                                              ) : g.includes('police') || g.includes('law') || g.includes('security') || g.includes('sheriff') ? (
+                                                <ShieldCheck className="w-2 h-2 text-red-400 shrink-0" />
+                                              ) : (
+                                                <ShieldAlert className="w-2 h-2 text-zinc-400 shrink-0" />
+                                              );
+                                              return (
+                                                <span className="flex items-center gap-1">
+                                                  {icon}
+                                                  <span className="truncate max-w-[45px] leading-none">{contact.group || 'Other'}</span>
+                                                </span>
+                                              );
+                                            })()}
                                           </span>
                                           
                                           {/* Mini Action Dots Menu Trigger */}
@@ -3003,12 +3706,71 @@ export default function App() {
                                           {contact.phone || 'No phone'}
                                         </span>
 
-                                        {/* Silent Status Marker of Assigned Quick Action */}
-                                        {contact.quickAction && contact.quickAction !== 'none' && (
-                                          <span className="text-[6.5px] text-teal-400 font-mono font-black uppercase tracking-tight flex items-center gap-0.5" title={`Assigned: ${getQuickActionLabel(contact.quickAction)}`}>
-                                            ⚡{contact.quickAction === 'location' ? 'LOC' : contact.quickAction === 'call' ? 'CALL' : 'SMS'}
-                                          </span>
-                                        )}
+                                        <div className="flex items-center gap-1 shrink-0">
+                                          {/* Color-coded dynamic alertFrequency Priority Badge */}
+                                          {(() => {
+                                            const freq = contact.alertFrequency || 0;
+                                            let badgeStyle = '';
+                                            let label = '';
+                                            if (freq >= 10) {
+                                              badgeStyle = 'bg-red-950/80 text-red-400 border border-red-900/50';
+                                              label = 'High';
+                                            } else if (freq >= 5) {
+                                              badgeStyle = 'bg-amber-950/80 text-amber-500 border border-amber-900/50';
+                                              label = 'Medium';
+                                            } else {
+                                              badgeStyle = 'bg-emerald-950/80 text-emerald-400 border border-emerald-900/50';
+                                              label = 'Low';
+                                            }
+                                            return (
+                                              <span 
+                                                className={`text-[6.5px] font-black uppercase px-1 rounded-sm ${badgeStyle}`}
+                                                title={`Alert Frequency: ${freq}x times per cycle`}
+                                              >
+                                                {label}
+                                              </span>
+                                            );
+                                          })()}
+
+                                          {/* Silent Status Marker of Assigned Quick Action */}
+                                          {contact.quickAction && contact.quickAction !== 'none' && (
+                                            <span className="text-[6.5px] text-teal-400 font-mono font-black uppercase tracking-tight flex items-center gap-0.5" title={`Assigned: ${getQuickActionLabel(contact.quickAction)}`}>
+                                              ⚡{contact.quickAction === 'location' ? 'LOC' : contact.quickAction === 'call' ? 'CALL' : 'SMS'}
+                                            </span>
+                                          )}
+                                        </div>
+                                      </div>
+
+                                      {/* Email address with direct Mailto link */}
+                                      {contact.email ? (
+                                        <a
+                                          href={`mailto:${contact.email}`}
+                                          onClick={(e) => e.stopPropagation()}
+                                          className="flex items-center gap-1 mt-0.5 text-[7.5px] text-sky-400 hover:text-sky-300 font-medium truncate pointer-events-auto cursor-pointer"
+                                          title={`Email ${contact.name}: ${contact.email}`}
+                                        >
+                                          <Mail className="w-2 h-2 text-sky-500 shrink-0" />
+                                          <span className="truncate hover:underline">{contact.email}</span>
+                                        </a>
+                                      ) : (
+                                        <div className="flex items-center gap-1 mt-0.5 text-[7.5px] text-zinc-650 font-mono italic">
+                                          <Mail className="w-2 h-2 text-zinc-700 shrink-0 opacity-40" />
+                                          <span>No email defined</span>
+                                        </div>
+                                      )}
+
+                                      {/* Telemetry metrics sub-row (frequency + last contacted time) */}
+                                      <div className="flex items-center justify-between gap-1 mt-0.5 text-[7px] text-zinc-500 font-mono leading-none">
+                                        <span>Freq: <b className="text-zinc-300 font-extrabold">{contact.alertFrequency || 0}x</b></span>
+                                        <span className="truncate max-w-[65%]">
+                                          Last: {contact.lastContacted ? (() => {
+                                            const d = new Date(contact.lastContacted);
+                                            const month = d.toLocaleDateString('en-US', { month: 'short' });
+                                            const day = d.getDate();
+                                            const timeStr = d.toLocaleTimeString('en-US', { hour: '2-digit', minute: '2-digit', hour12: false });
+                                            return `${month} ${day}, ${timeStr}`;
+                                          })() : 'Never'}
+                                        </span>
                                       </div>
                                     </div>
                                     
@@ -3031,6 +3793,27 @@ export default function App() {
                                       <div className="flex gap-1">
                                         <button
                                           type="button"
+                                          onClick={() => {
+                                            setQrShareContact(contact);
+                                            addLog('info', `📲 Generated credential QR for "${contact.name}".`);
+                                          }}
+                                          className="text-[7.5px] font-bold text-amber-400 hover:text-white flex items-center gap-0.5 px-1 py-0.5 bg-slate-950 hover:bg-amber-950 rounded border border-slate-800 transition-colors pointer-events-auto cursor-pointer"
+                                          title="Share QR Code"
+                                        >
+                                          <QrCode className="w-2 h-2" />
+                                          <span>QR</span>
+                                        </button>
+                                        <button
+                                          type="button"
+                                          onClick={() => handleDownloadContactQR(contact)}
+                                          className="text-[7.5px] font-bold text-emerald-400 hover:text-white flex items-center gap-0.5 px-1 py-0.5 bg-slate-950 hover:bg-emerald-950 rounded border border-slate-800 transition-colors pointer-events-auto cursor-pointer"
+                                          title="Download contact QR code PNG format"
+                                        >
+                                          <Download className="w-2 h-2" />
+                                          <span>DL</span>
+                                        </button>
+                                        <button
+                                          type="button"
                                           onClick={() => openEditContactModal(contact)}
                                           className="text-[7.5px] font-bold text-teal-400 hover:text-white flex items-center gap-0.5 px-1 py-0.5 bg-slate-950 hover:bg-teal-950 rounded border border-slate-800 transition-colors pointer-events-auto cursor-pointer"
                                           title="Edit Contact"
@@ -3040,7 +3823,7 @@ export default function App() {
                                         </button>
                                         <button
                                           type="button"
-                                          onClick={() => handleDeleteContact(contact.id, contact.name)}
+                                          onClick={() => setDeleteConfirmContact(contact)}
                                           className="text-[7.5px] font-bold text-red-400 hover:text-white flex items-center gap-0.5 px-1 py-0.5 bg-slate-950 hover:bg-red-950 rounded border border-slate-800 transition-colors pointer-events-auto cursor-pointer"
                                           title="Delete Contact"
                                         >
@@ -3051,11 +3834,124 @@ export default function App() {
 
                                     {/* Quick Actions Dropdown Overlay Card */}
                                     {activeQuickActionCardId === contact.id && (
-                                      <div className="absolute right-1 top-6 z-40 bg-slate-950 border border-slate-700 rounded-lg shadow-2xl py-1 w-32 text-left animate-[fadeIn_0.1s_ease-out]">
-                                        <div className="px-1.5 py-1 border-b border-slate-850 text-[6.5px] uppercase font-black text-slate-400 tracking-wider">
-                                          Quick Action
+                                      <div className="absolute right-1 top-6 z-40 bg-slate-950 border border-slate-750/90 rounded-lg shadow-2xl py-1 w-40 text-left animate-[fadeIn_0.1s_ease-out] select-none">
+                                        
+                                        {/* SECTION 1: DISCOVERABLE CONTEXT ACTIONS */}
+                                        <div className="px-1.5 py-1 border-b border-slate-900 text-[6px] uppercase font-black text-slate-400 tracking-wider">
+                                          Responder Actions
                                         </div>
                                         
+                                        <div className="py-0.5 space-y-0.5">
+                                          {/* Pin to top Toggle Action */}
+                                          <button
+                                            type="button"
+                                            onClick={() => {
+                                              const cid = contact.id;
+                                              const isPinned = pinnedContactIds.includes(cid);
+                                              if (isPinned) {
+                                                setPinnedContactIds(prev => prev.filter(id => id !== cid));
+                                                addLog('info', `📌 Unpinned contact "${contact.name}" from priority top.`);
+                                              } else {
+                                                setPinnedContactIds(prev => [...prev, cid]);
+                                                addLog('success', `📌 Pinned contact "${contact.name}" to top priorities.`);
+                                              }
+                                              setActiveQuickActionCardId(null);
+                                            }}
+                                            className="w-full text-left px-2 py-1 text-[7.5px] font-bold text-slate-200 hover:text-white hover:bg-slate-900 rounded flex items-center gap-1.5 cursor-pointer transition-colors"
+                                          >
+                                            {pinnedContactIds.includes(contact.id) ? (
+                                              <>
+                                                <PinOff className="w-2 h-2 text-zinc-400 shrink-0" />
+                                                <span>Unpin from Top</span>
+                                              </>
+                                            ) : (
+                                              <>
+                                                <Pin className="w-2 h-2 text-amber-500 shrink-0 transform -rotate-45" />
+                                                <span className="font-extrabold text-amber-400">Pin to Top</span>
+                                              </>
+                                            )}
+                                          </button>
+
+                                          {/* Email Action button */}
+                                          <button
+                                            type="button"
+                                            onClick={() => {
+                                              if (contact.email) {
+                                                window.location.href = `mailto:${contact.email}`;
+                                                addLog('success', `✉️ Dispatched email carrier package to SMTP server: ${contact.email}`);
+                                              } else {
+                                                addLog('warning', `⚠️ No email defined for contact "${contact.name}".`);
+                                              }
+                                              setActiveQuickActionCardId(null);
+                                            }}
+                                            className={`w-full text-left px-2 py-1 text-[7.5px] font-bold rounded flex items-center gap-1.5 cursor-pointer transition-colors ${
+                                              contact.email 
+                                                ? 'text-slate-200 hover:text-white hover:bg-slate-900' 
+                                                : 'text-slate-500 cursor-not-allowed opacity-50'
+                                            }`}
+                                            title={contact.email ? `Email: ${contact.email}` : "No email address defined"}
+                                          >
+                                            <Mail className="w-2 h-2 text-sky-450 shrink-0" />
+                                            <span className="truncate">Email Direct</span>
+                                          </button>
+
+                                          {/* View history Action option */}
+                                          <button
+                                            type="button"
+                                            onClick={() => {
+                                              setHistorySelectedContact(contact);
+                                              setActiveQuickActionCardId(null);
+                                            }}
+                                            className="w-full text-left px-2 py-1 text-[7.5px] font-bold text-slate-200 hover:text-white hover:bg-slate-900 rounded flex items-center gap-1.5 cursor-pointer transition-colors"
+                                          >
+                                            <History className="w-2 h-2 text-teal-400 shrink-0" />
+                                            <span>View History Logs</span>
+                                          </button>
+
+                                          {/* Share QR Code Action option */}
+                                          <button
+                                            type="button"
+                                            onClick={() => {
+                                              setQrShareContact(contact);
+                                              setActiveQuickActionCardId(null);
+                                              addLog('info', `📲 Generated credential QR for "${contact.name}".`);
+                                            }}
+                                            className="w-full text-left px-2 py-1 text-[7.5px] font-bold text-amber-400 hover:text-white hover:bg-slate-900 rounded flex items-center gap-1.5 cursor-pointer transition-colors"
+                                          >
+                                            <QrCode className="w-2 h-2 text-amber-500 shrink-0" />
+                                            <span>Share QR Code</span>
+                                          </button>
+
+                                          {/* Upload Profile Picture Action Option */}
+                                          <label className="w-full text-left px-2 py-1 text-[7.5px] font-bold text-emerald-450 hover:text-white hover:bg-slate-900 rounded flex items-center gap-1.5 cursor-pointer transition-colors">
+                                            <Upload className="w-2 h-2 text-emerald-450 shrink-0" />
+                                            <span>Upload Photo (Files)</span>
+                                            <input
+                                              type="file"
+                                              accept="image/*"
+                                              className="hidden"
+                                              onChange={(e) => {
+                                                const file = e.target.files?.[0];
+                                                if (file) {
+                                                  const reader = new FileReader();
+                                                  reader.onloadend = () => {
+                                                    const dataUrl = reader.result as string;
+                                                    setContacts(prev => prev.map(c => c.id === contact.id ? { ...c, profilePhoto: dataUrl } : c));
+                                                    addLog('success', `👤 Profile photo uploaded successfully for responder "${contact.name}".`);
+                                                  };
+                                                  reader.readAsDataURL(file);
+                                                }
+                                                setActiveQuickActionCardId(null);
+                                              }}
+                                            />
+                                          </label>
+                                        </div>
+
+                                        {/* SECTION 2: AUTO-TELEMETRY SHORTCUT SETTINGS */}
+                                        <div className="px-1.5 py-1 mt-1 border-t border-b border-slate-900 text-[6px] uppercase font-black text-slate-400 tracking-wider">
+                                          SOS Assignment
+                                        </div>
+
                                         {contact.quickAction && contact.quickAction !== 'none' && (
                                           <button
                                             type="button"
@@ -3066,7 +3962,7 @@ export default function App() {
                                             className="w-full text-left px-2 py-1 text-[7.5px] font-black text-amber-450 hover:bg-slate-900 flex items-center gap-1.5 cursor-pointer border-b border-slate-900"
                                           >
                                             <Zap className="w-1.5 h-1.5 text-amber-450 animate-pulse" />
-                                            <span>⚡ Execute: {contact.quickAction === 'location' ? 'Location' : contact.quickAction === 'call' ? 'Call' : 'Silent SMS'}</span>
+                                            <span>⚡ Run: {contact.quickAction === 'location' ? 'Location' : contact.quickAction === 'call' ? 'Call' : 'Silent SMS'}</span>
                                           </button>
                                         )}
 
@@ -3079,7 +3975,7 @@ export default function App() {
                                           }}
                                           className={`w-full text-left px-2 py-1 text-[7px] hover:bg-slate-900 flex items-center gap-1 cursor-pointer ${contact.quickAction === 'location' ? 'text-teal-400 font-black' : 'text-slate-300'}`}
                                         >
-                                          <Navigation className="w-1.5 h-1.5" />
+                                          <Navigation className="w-1.5 h-1.5 text-teal-500" />
                                           <span>Set Location</span>
                                         </button>
                                         
@@ -3092,7 +3988,7 @@ export default function App() {
                                           }}
                                           className={`w-full text-left px-2 py-1 text-[7px] hover:bg-slate-900 flex items-center gap-1 cursor-pointer ${contact.quickAction === 'call' ? 'text-teal-400 font-black' : 'text-slate-300'}`}
                                         >
-                                          <Phone className="w-1.5 h-1.5" />
+                                          <Phone className="w-1.5 h-1.5 text-emerald-500" />
                                           <span>Set Priority Call</span>
                                         </button>
                                         
@@ -3105,7 +4001,7 @@ export default function App() {
                                           }}
                                           className={`w-full text-left px-2 py-1 text-[7px] hover:bg-slate-900 flex items-center gap-1 cursor-pointer ${contact.quickAction === 'sms' ? 'text-teal-400 font-black' : 'text-slate-300'}`}
                                         >
-                                          <Smartphone className="w-1.5 h-1.5" />
+                                          <Smartphone className="w-1.5 h-1.5 text-blue-500" />
                                           <span>Set Silent SMS</span>
                                         </button>
 
@@ -3127,6 +4023,120 @@ export default function App() {
                               });
                             })()}
                           </div>
+
+                          {/* Dynamic Bulk Actions Toolbar */}
+                          {selectedContactIds.length > 0 && (
+                            <div className="bg-slate-900 border border-teal-500/40 p-2 text-[9px] rounded-lg shadow-xl space-y-1.5 animate-[fadeIn_0.15s_ease-out] relative">
+                              <div className="flex items-center justify-between border-b border-slate-800 pb-1">
+                                <span className="text-[7.5px] font-mono font-black text-teal-400 uppercase tracking-wider flex items-center gap-1">
+                                  <span className="w-1 h-1 rounded-full bg-teal-400 animate-ping" />
+                                  {selectedContactIds.length} contact{selectedContactIds.length > 1 ? 's' : ''} selected
+                                </span>
+                                <button
+                                  type="button"
+                                  onClick={() => setSelectedContactIds([])}
+                                  className="text-[7.5px] uppercase font-bold text-slate-500 hover:text-slate-300 cursor-pointer"
+                                >
+                                  Clear selection
+                                </button>
+                              </div>
+                              
+                              <div className="flex flex-wrap items-center gap-1.5 pt-0.5">
+                                {/* 1. Bulk Email Action */}
+                                <button
+                                  type="button"
+                                  onClick={() => {
+                                    const selectedContacts = contacts.filter(c => selectedContactIds.includes(c.id));
+                                    const emails = selectedContacts.map(c => c.email).filter(Boolean);
+                                    if (emails.length > 0) {
+                                      window.location.href = `mailto:${emails.join(',')}`;
+                                      addLog('success', `✉️ Dispatched bulk email to ${emails.length} responders: ${emails.join(', ')}`);
+                                    } else {
+                                      addLog('warning', `⚠️ None of the selected responders have an email address configured.`);
+                                    }
+                                  }}
+                                  className="flex-1 min-w-[55px] bg-sky-950/85 hover:bg-sky-900 border border-sky-900/60 text-sky-200 hover:text-white font-extrabold text-[7.5px] py-1 px-1.5 rounded flex items-center justify-center gap-1 transition-colors cursor-pointer select-none"
+                                >
+                                  <Mail className="w-2.5 h-2.5 text-sky-450 shrink-0" />
+                                  <span>Email</span>
+                                </button>
+
+                                {/* 2. Bulk Assign Group Action Dropdown */}
+                                <div className="relative flex-1 min-w-[75px]">
+                                  <button
+                                    type="button"
+                                    onClick={() => setIsBulkAssignModalOpen(!isBulkAssignModalOpen)}
+                                    className="w-full bg-slate-950 hover:bg-slate-900 border border-slate-850 text-teal-400 hover:text-teal-300 font-extrabold text-[7.5px] py-1 px-1.5 rounded flex items-center justify-center gap-1 transition-colors cursor-pointer select-none"
+                                  >
+                                    <Users className="w-2.5 h-2.5 shrink-0" />
+                                    <span>Set Group</span>
+                                  </button>
+
+                                  {isBulkAssignModalOpen && (
+                                    <div className="absolute right-0 bottom-full mb-1.5 z-55 bg-slate-950 border border-slate-800 p-1.5 rounded shadow-2xl w-32 space-y-1 animate-[fadeIn_0.1s_ease-out]">
+                                      <div className="text-[6px] uppercase font-black tracking-wider text-slate-500 font-mono border-b border-slate-900 pb-0.5">
+                                        Assign Destination:
+                                      </div>
+                                      <div className="max-h-[90px] overflow-y-auto space-y-0.5">
+                                        {['Family', 'Emergency Services', 'Police', 'Other', ...(() => {
+                                          const groups = new Set(contacts.map(c => c.group).filter(Boolean));
+                                          groups.delete('Family');
+                                          groups.delete('Emergency Services');
+                                          groups.delete('Police');
+                                          groups.delete('Other');
+                                          return Array.from(groups);
+                                        })()].map((grp) => (
+                                          <button
+                                            key={grp}
+                                            type="button"
+                                            onClick={() => {
+                                              setContacts(prev => prev.map(c => selectedContactIds.includes(c.id) ? { ...c, group: grp } : c));
+                                              addLog('success', `👥 Batch assigned group "${grp}" to ${selectedContactIds.length} select responders.`);
+                                              setSelectedContactIds([]);
+                                              setIsBulkAssignModalOpen(false);
+                                            }}
+                                            className="w-full text-left px-1 py-0.5 text-[7px] font-bold text-slate-300 hover:text-white hover:bg-slate-900 rounded cursor-pointer transition-colors"
+                                          >
+                                            {grp}
+                                          </button>
+                                        ))}
+                                      </div>
+                                    </div>
+                                  )}
+                                </div>
+
+                                {/* Export to JSON Action */}
+                                <button
+                                  type="button"
+                                  onClick={() => {
+                                    handleExportSelectedContactsJSON(selectedContactIds);
+                                    setSelectedContactIds([]);
+                                  }}
+                                  className="flex-1 min-w-[55px] bg-emerald-950/85 hover:bg-emerald-900 border border-emerald-900/60 text-emerald-200 hover:text-white font-extrabold text-[7.5px] py-1 px-1.5 rounded flex items-center justify-center gap-1 transition-colors cursor-pointer select-none"
+                                  title="Export selected contacts to a downloadable JSON file."
+                                >
+                                  <FileJson className="w-2.5 h-2.5 text-emerald-400 shrink-0" />
+                                  <span>Export JSON</span>
+                                </button>
+
+                                {/* 3. Bulk Delete Action */}
+                                <button
+                                  type="button"
+                                  onClick={() => {
+                                    if (window.confirm(`Are you sure you want to permanently delete the ${selectedContactIds.length} selected contacts?`)) {
+                                      setContacts(prev => prev.filter(c => !selectedContactIds.includes(c.id)));
+                                      addLog('alert', `🗑️ Bulk deleted ${selectedContactIds.length} responders from local memory.`);
+                                      setSelectedContactIds([]);
+                                    }
+                                  }}
+                                  className="flex-1 min-w-[55px] bg-red-950/85 hover:bg-red-900 border border-red-900/60 text-red-200 hover:text-white font-extrabold text-[7.5px] py-1 px-1.5 rounded flex items-center justify-center gap-1 transition-colors cursor-pointer select-none"
+                                >
+                                  <Trash2 className="w-2.5 h-2.5 text-red-500 shrink-0" />
+                                  <span>Delete</span>
+                                </button>
+                              </div>
+                            </div>
+                          )}
                         </div>
 
                         <button
@@ -4137,6 +5147,97 @@ export default function App() {
                         </div>
 
                         <div className="space-y-3 pr-0.5 text-left text-[10px]">
+                          {/* Profile Photo (Camera & File upload picker) */}
+                          <div className="flex flex-col items-center gap-2 bg-slate-950/40 p-2.5 rounded-xl border border-slate-800/60 mb-2">
+                            <label className="text-[8px] uppercase font-black text-zinc-400 tracking-wider text-center w-full block">
+                              Profile Photo
+                            </label>
+                            
+                            {/* Simple inline live video player or captured preview representation */}
+                            {isCameraActive ? (
+                              <div className="relative w-28 h-28 rounded-full overflow-hidden border border-teal-500 bg-black flex items-center justify-center shadow-lg">
+                                <video ref={videoRef} autoPlay playsInline className="w-full h-full object-cover scale-x-[-1]" />
+                                <div className="absolute inset-x-0 bottom-1 flex gap-1 justify-center px-1">
+                                  <button
+                                    type="button"
+                                    onClick={capturePhoto}
+                                    className="bg-teal-600 hover:bg-teal-500 text-white font-extrabold text-[7.5px] px-2 py-0.5 rounded uppercase shadow cursor-pointer"
+                                  >
+                                    Snap
+                                  </button>
+                                  <button
+                                    type="button"
+                                    onClick={stopCamera}
+                                    className="bg-zinc-800 hover:bg-zinc-700 text-slate-300 font-bold text-[7.5px] px-1.5 py-0.5 rounded uppercase cursor-pointer"
+                                  >
+                                    Stop
+                                  </button>
+                                </div>
+                              </div>
+                            ) : (
+                              <div className="relative w-14 h-14 rounded-full overflow-hidden border border-slate-700 bg-slate-900 flex items-center justify-center shadow-inner group">
+                                {contactFormProfilePhoto ? (
+                                  <img 
+                                    src={contactFormProfilePhoto} 
+                                    alt="Profile Photo" 
+                                    className="w-full h-full object-cover"
+                                    referrerPolicy="no-referrer"
+                                  />
+                                ) : (
+                                  <User className="w-6 h-6 text-slate-500" />
+                                )}
+                              </div>
+                            )}
+
+                            {!isCameraActive && (
+                              <div className="flex gap-1.5 items-center justify-center w-full">
+                                <button
+                                  type="button"
+                                  onClick={startCamera}
+                                  className="flex items-center gap-1 bg-slate-900 hover:bg-slate-800 border border-slate-800 hover:border-teal-500/50 text-[8px] font-black uppercase text-zinc-300 hover:text-white px-2 py-1 rounded-md cursor-pointer transition-colors"
+                                >
+                                  <Camera className="w-2.5 h-2.5 text-teal-400" />
+                                  <span>Camera</span>
+                                </button>
+
+                                <label className="flex items-center gap-1 bg-slate-900 hover:bg-slate-800 border border-slate-800 hover:border-sky-500/50 text-[8px] font-black uppercase text-zinc-300 hover:text-white px-2 py-1 rounded-md cursor-pointer transition-colors">
+                                  <Upload className="w-2.5 h-2.5 text-sky-400" />
+                                  <span>Upload</span>
+                                  <input
+                                    type="file"
+                                    accept="image/*"
+                                    className="hidden"
+                                    onChange={(e) => {
+                                      const file = e.target.files?.[0];
+                                      if (file) {
+                                        const reader = new FileReader();
+                                        reader.onloadend = () => {
+                                          setContactFormProfilePhoto(reader.result as string);
+                                          addLog('success', '👤 Loaded custom responder profile picture.');
+                                        };
+                                        reader.readAsDataURL(file);
+                                      }
+                                    }}
+                                  />
+                                </label>
+
+                                {contactFormProfilePhoto && (
+                                  <button
+                                    type="button"
+                                    onClick={() => {
+                                      setContactFormProfilePhoto('');
+                                      addLog('info', '👤 Profile photo removed.');
+                                    }}
+                                    className="p-1 rounded bg-slate-900 hover:bg-red-950 border border-slate-800 hover:border-red-500/30 text-rose-400 hover:text-white cursor-pointer transition-colors"
+                                    title="Delete custom photo"
+                                  >
+                                    <Trash2 className="w-2.5 h-2.5" />
+                                  </button>
+                                )}
+                              </div>
+                            )}
+                          </div>
+
                           <div>
                             <label className="text-[8px] uppercase font-bold text-zinc-400 block mb-1">Full Name</label>
                             <input
@@ -4233,13 +5334,131 @@ export default function App() {
                             <select
                               value={contactFormQuickAction}
                               onChange={(e) => setContactFormQuickAction(e.target.value as any)}
-                              className="w-full bg-slate-950 border border-slate-800 rounded-lg p-2 text-white font-mono text-[10px] focus:border-teal-500 focus:outline-none"
+                              className="w-full bg-slate-950 border border-slate-800 rounded-lg p-2 text-white font-mono text-[10px] focus:border-teal-500 focus:outline-none cursor-pointer"
                             >
                               <option value="none">⚠️ None (Standby)</option>
                               <option value="location">📡 Send Live Location</option>
                               <option value="call">📞 Call Secure Priority</option>
                               <option value="sms">💬 Trigger Silent SMS</option>
                             </select>
+                          </div>
+
+                          {/* Custom Tags Section */}
+                          <div className="space-y-1.5 border-t border-slate-800/20 pt-2 flex flex-col">
+                            <label className="text-[8px] uppercase font-bold text-zinc-400 block">Custom Tags / Labels</label>
+                            
+                            {/* Selected tags block */}
+                            {contactFormTags.length > 0 ? (
+                              <div className="flex flex-wrap gap-1 mb-1 max-h-[46px] overflow-y-auto">
+                                {contactFormTags.map((tag) => (
+                                  <span key={tag} className="text-[6.5px] font-black uppercase bg-teal-955 border border-teal-900/50 text-teal-400 pl-1.5 pr-1 py-0.5 rounded-full flex items-center gap-1 leading-none select-none">
+                                    <span>{tag}</span>
+                                    <button
+                                      type="button"
+                                      onClick={() => setContactFormTags(prev => prev.filter(t => t !== tag))}
+                                      className="hover:bg-teal-900 hover:text-red-400 p-0.5 rounded-full text-teal-500 font-black cursor-pointer text-[6.5px] leading-none transition-colors"
+                                      title="Remove tag"
+                                    >
+                                      ×
+                                    </button>
+                                  </span>
+                                ))}
+                              </div>
+                            ) : (
+                              <div className="text-[6.5px] text-zinc-600 font-mono italic mb-1">No tags defined for this contact</div>
+                            )}
+
+                            {/* Tag Input block */}
+                            <div className="flex gap-1">
+                              <input
+                                type="text"
+                                value={tagInputText}
+                                onChange={(e) => setTagInputText(e.target.value)}
+                                onKeyDown={(e) => {
+                                  if (e.key === 'Enter') {
+                                    e.preventDefault();
+                                    const val = tagInputText.trim();
+                                    if (val && !contactFormTags.includes(val)) {
+                                      setContactFormTags(prev => [...prev, val].slice(0, 10));
+                                      setTagInputText('');
+                                    }
+                                  }
+                                }}
+                                placeholder="Press enter or click '+' to add"
+                                className="w-full bg-slate-950 border border-slate-800 rounded-lg p-1.5 text-white font-mono text-[9px] focus:border-teal-500 focus:outline-none"
+                              />
+                              <button
+                                type="button"
+                                onClick={() => {
+                                  const val = tagInputText.trim();
+                                  if (val && !contactFormTags.includes(val)) {
+                                    setContactFormTags(prev => [...prev, val].slice(0, 10));
+                                    setTagInputText('');
+                                  }
+                                }}
+                                className="px-2.5 bg-teal-950 hover:bg-teal-900 border border-teal-850 hover:border-teal-500 text-teal-400 hover:text-white rounded-lg text-[10px] font-bold cursor-pointer flex items-center justify-center transition-colors"
+                              >
+                                +
+                              </button>
+                            </div>
+                          </div>
+
+                          {/* Interactive Override Metrics in Add/Edit Contact view */}
+                          <div className="grid grid-cols-2 gap-2 border-t border-slate-800/40 pt-2.5">
+                            <div>
+                              <label className="text-[8px] uppercase font-bold text-zinc-400 block mb-1">Alert Freq</label>
+                              <input
+                                type="number"
+                                min="0"
+                                value={contactFormAlertFrequency}
+                                onChange={(e) => setContactFormAlertFrequency(Number(e.target.value) || 0)}
+                                className="w-full bg-slate-950 border border-slate-800 rounded-lg p-2 text-white font-mono text-[10px] focus:border-teal-500 focus:outline-none"
+                              />
+                            </div>
+                            <div>
+                              <label className="text-[8px] uppercase font-bold text-zinc-400 block mb-1">Last Contacted</label>
+                              <div className="flex gap-1">
+                                <input
+                                  type="text"
+                                  readOnly
+                                  placeholder="Never"
+                                  value={contactFormLastContacted ? (() => {
+                                    try {
+                                      return new Date(contactFormLastContacted).toLocaleDateString('en-US', { month: 'short', day: 'numeric' }) + ' ' + new Date(contactFormLastContacted).toLocaleTimeString('en-US', { hour: '2-digit', minute: '2-digit', hour12: false });
+                                    } catch (e) {
+                                      return 'Never';
+                                    }
+                                  })() : 'Never'}
+                                  className="w-full bg-slate-950/70 border border-slate-850 rounded-lg p-1.5 text-zinc-400 font-mono text-[8px] select-none truncate"
+                                  title="Current Saved Timestamp"
+                                />
+                                {contactFormLastContacted ? (
+                                  <button
+                                    type="button"
+                                    onClick={() => {
+                                      setContactFormLastContacted('');
+                                      addLog('info', '👤 Reset contact last contacted timestamp to Never.');
+                                    }}
+                                    className="px-1.5 bg-slate-950 hover:bg-rose-950/40 border border-slate-850 hover:border-rose-800 text-rose-450 hover:text-white rounded text-[8px] font-black cursor-pointer uppercase transition-colors"
+                                    title="Reset Date"
+                                  >
+                                    Reset
+                                  </button>
+                                ) : (
+                                  <button
+                                    type="button"
+                                    onClick={() => {
+                                      setContactFormLastContacted(new Date().toISOString());
+                                      addLog('info', '👤 Set contact last contacted time to now.');
+                                    }}
+                                    className="px-1.5 bg-slate-950 hover:bg-teal-950/40 border border-slate-850 hover:border-teal-800 text-teal-450 hover:text-white rounded text-[8px] font-black cursor-pointer uppercase transition-colors"
+                                    title="Set Current Time"
+                                  >
+                                    Now
+                                  </button>
+                                )}
+                              </div>
+                            </div>
                           </div>
                         </div>
 
@@ -4259,6 +5478,493 @@ export default function App() {
                             Save
                           </button>
                         </div>
+                      </div>
+                    </div>
+                  )}
+
+                  {deleteConfirmContact && (
+                    <div id="delete-contact-confirm-modal" className="absolute inset-0 bg-slate-950/90 backdrop-blur-md flex items-center justify-center p-4 z-55 animate-[fadeIn_0.12s_ease-out]">
+                      <div className="bg-slate-900 border border-red-900/50 p-5 rounded-2xl w-full max-w-[260px] shadow-2xl relative space-y-4 text-left">
+                        <div className="flex items-center gap-2 text-red-400">
+                          <Trash2 className="w-5 h-5 text-red-500 animate-pulse shrink-0" />
+                          <div className="flex flex-col">
+                            <span className="text-[10px] font-black uppercase tracking-wider">Confirm Delete</span>
+                            <span className="text-[7px] text-zinc-400 font-mono">DANGER ZONE ACTION</span>
+                          </div>
+                        </div>
+
+                        <div className="space-y-2 text-[10px] text-zinc-300">
+                          <p className="leading-relaxed">
+                            Are you sure you want to remove <strong className="text-white font-extrabold">{deleteConfirmContact.name}</strong> from your active emergency network?
+                          </p>
+                          <div className="bg-slate-950 p-2 rounded-lg border border-slate-800/80 font-mono text-[8px] space-y-1 text-zinc-400">
+                            <div><span className="text-zinc-650">PHONE:</span> {deleteConfirmContact.phone}</div>
+                            <div><span className="text-zinc-650">GROUP:</span> {deleteConfirmContact.group || 'Other'}</div>
+                            <div><span className="text-zinc-650">ALERTS TRIGGERED:</span> {deleteConfirmContact.alertFrequency || 0}</div>
+                          </div>
+                          <p className="text-[7.5px] text-amber-500 leading-tight italic">
+                            ⚠️ This contact will no longer receive secure telemetry dispatches or automated SOS carriers.
+                          </p>
+                        </div>
+
+                        <div className="flex gap-2 pt-2 border-t border-slate-800/60">
+                          <button
+                            type="button"
+                            onClick={() => setDeleteConfirmContact(null)}
+                            className="flex-1 bg-slate-800 hover:bg-slate-700 text-slate-300 font-bold text-[9px] py-1.5 rounded-lg uppercase tracking-wide cursor-pointer text-center"
+                          >
+                            Cancel
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => {
+                              handleDeleteContact(deleteConfirmContact.id, deleteConfirmContact.name);
+                              setDeleteConfirmContact(null);
+                            }}
+                            className="flex-1 bg-red-700 hover:bg-red-600 text-white font-black text-[9px] py-1.5 rounded-lg uppercase tracking-wider cursor-pointer text-center shadow-lg"
+                          >
+                            Delete
+                          </button>
+                        </div>
+                      </div>
+                    </div>
+                  )}
+
+                  {qrShareContact && (
+                    <div id="contact-qr-share-modal" className="absolute inset-0 bg-slate-950/95 backdrop-blur-md flex items-center justify-center p-4 z-55 animate-[fadeIn_0.12s_ease-out]">
+                      <div className="bg-slate-900 border border-amber-500/30 p-5 rounded-2xl w-full max-w-[280px] shadow-2xl relative space-y-4 text-left">
+                        <div className="flex items-center justify-between border-b border-slate-800/85 pb-2.5">
+                          <div className="flex items-center gap-2 text-amber-500">
+                            <QrCode className="w-5 h-5 text-amber-500 shrink-0" />
+                            <div className="flex flex-col">
+                              <span className="text-[10px] font-black uppercase tracking-wider">Share Contact Card</span>
+                              <span className="text-[7px] text-zinc-400 font-mono">SECURE DEVICE QR LINK</span>
+                            </div>
+                          </div>
+                          <button
+                            type="button"
+                            onClick={() => setQrShareContact(null)}
+                            className="p-1 rounded-md bg-slate-950 hover:bg-slate-800 text-slate-400 hover:text-white border border-slate-850 cursor-pointer pointer-events-auto transition-colors font-bold text-[8px]"
+                          >
+                            ×
+                          </button>
+                        </div>
+
+                        <div className="space-y-3">
+                          {/* Contact quick details badge */}
+                          <div className="bg-slate-950 p-2.5 rounded-xl border border-slate-800/60 flex items-center gap-2 flex-row text-left">
+                            <div className="w-9 h-9 rounded-full bg-slate-900 border border-slate-800 overflow-hidden shrink-0 flex items-center justify-center">
+                              {qrShareContact.profilePhoto ? (
+                                <img
+                                  src={qrShareContact.profilePhoto}
+                                  alt={qrShareContact.name}
+                                  className="w-full h-full object-cover"
+                                  referrerPolicy="no-referrer"
+                                />
+                              ) : (
+                                <User className="w-4 h-4 text-slate-500" />
+                              )}
+                            </div>
+                            <div className="min-w-0 flex-1">
+                              <div className="text-[10px] font-black text-white truncate leading-none">{qrShareContact.name}</div>
+                              <div className="text-[7.5px] text-zinc-400 font-mono mt-1 leading-none">{qrShareContact.phone || 'No Phone'}</div>
+                              <div className="text-[7.5px] text-zinc-500 font-mono mt-0.5 truncate leading-none">{qrShareContact.email || 'No Email'}</div>
+                            </div>
+                          </div>
+
+                          {/* QR Code Canvas/Image container */}
+                          <div className="flex flex-col items-center justify-center bg-slate-950 border border-slate-800 p-4 rounded-xl shadow-inner relative group">
+                            {/* Accent corners */}
+                            <div className="absolute top-0 left-0 w-2 h-2 border-t-2 border-l-2 border-teal-500 rounded-tl-sm"></div>
+                            <div className="absolute top-0 right-0 w-2 h-2 border-t-2 border-r-2 border-teal-500 rounded-tr-sm"></div>
+                            <div className="absolute bottom-0 left-0 w-2 h-2 border-b-2 border-l-2 border-teal-500 rounded-bl-sm"></div>
+                            <div className="absolute bottom-0 right-0 w-2 h-2 border-b-2 border-r-2 border-teal-500 rounded-br-sm"></div>
+
+                            <img
+                              src={`https://api.qrserver.com/v1/create-qr-code/?size=180x180&color=2dd4bf&bgcolor=020617&data=${encodeURIComponent(
+                                `BEGIN:VCARD\nVERSION:3.0\nFN:${qrShareContact.name}\nTEL:${qrShareContact.phone || ''}\nEMAIL:${qrShareContact.email || ''}\nEND:VCARD`
+                              )}`}
+                              alt="Contact QR Code"
+                              className="w-36 h-36 border border-slate-900 rounded-md select-none pointer-events-auto"
+                              referrerPolicy="no-referrer"
+                            />
+                            
+                            <span className="text-[6.5px] font-mono text-zinc-500 mt-2 text-center select-none uppercase tracking-widest">
+                              Scan with smartphone camera
+                            </span>
+                          </div>
+
+                          <div className="text-[7.5px] text-zinc-400 bg-slate-950/40 p-2 rounded-lg border border-slate-850/50 leading-relaxed font-sans italic">
+                            💡 This QR code encodes a secure <strong>vCard profile metadata</strong> container. Scanning this image on any iOS or Android device instantly parses the contact's name, phone, and email responder routes.
+                          </div>
+                        </div>
+
+                        <div className="space-y-2 pt-2 border-t border-slate-800/60">
+                          <div className="flex gap-2">
+                            <button
+                              type="button"
+                              onClick={() => {
+                                const vcardText = `BEGIN:VCARD\nVERSION:3.0\nFN:${qrShareContact.name}\nTEL:${qrShareContact.phone || ''}\nEMAIL:${qrShareContact.email || ''}\nEND:VCARD`;
+                                const blob = new Blob([vcardText], { type: 'text/vcard' });
+                                const url = URL.createObjectURL(blob);
+                                const a = document.createElement('a');
+                                a.href = url;
+                                a.download = `${qrShareContact.name.replace(/\s+/g, '_')}.vcf`;
+                                document.body.appendChild(a);
+                                a.click();
+                                document.body.removeChild(a);
+                                URL.revokeObjectURL(url);
+                                addLog('success', `💾 Exported direct vCard contact payload: "${qrShareContact.name}.vcf"`);
+                              }}
+                              className="flex-1 bg-slate-950 hover:bg-slate-900 text-teal-400 hover:text-white border border-slate-800 hover:border-teal-500/40 font-bold text-[8px] py-1.5 rounded-lg uppercase tracking-wide cursor-pointer text-center transition-all flex items-center justify-center gap-1"
+                              title="Download contact details as a .vcf card file importable on iOS/Android."
+                            >
+                              <Download className="w-2.5 h-2.5 text-teal-400 shrink-0" />
+                              <span>vCard File</span>
+                            </button>
+
+                            <button
+                              type="button"
+                              onClick={async () => {
+                                try {
+                                  const qrUrl = `https://api.qrserver.com/v1/create-qr-code/?size=300x300&color=2dd4bf&bgcolor=020617&data=${encodeURIComponent(
+                                    `BEGIN:VCARD\nVERSION:3.0\nFN:${qrShareContact.name}\nTEL:${qrShareContact.phone || ''}\nEMAIL:${qrShareContact.email || ''}\nEND:VCARD`
+                                  )}`;
+                                  const response = await fetch(qrUrl);
+                                  const blob = await response.blob();
+                                  const url = URL.createObjectURL(blob);
+                                  const a = document.createElement('a');
+                                  a.href = url;
+                                  a.download = `${qrShareContact.name.replace(/\s+/g, '_')}_QR.png`;
+                                  document.body.appendChild(a);
+                                  a.click();
+                                  document.body.removeChild(a);
+                                  URL.revokeObjectURL(url);
+                                  addLog('success', `💾 Downloaded QR Code image for "${qrShareContact.name}"`);
+                                } catch (error) {
+                                  console.error("Error downloading QR Image: ", error);
+                                  addLog('warning', "⚠️ Could not download QR Code natively due to networking. Try taking a screenshot or right-clicking to save.");
+                                }
+                              }}
+                              className="flex-1 bg-slate-950 hover:bg-slate-900 text-amber-500 hover:text-white border border-slate-800 hover:border-amber-500/40 font-bold text-[8px] py-1.5 rounded-lg uppercase tracking-wide cursor-pointer text-center transition-all flex items-center justify-center gap-1"
+                              title="Download the QR Code image as a PNG for easy printed or digital distribution."
+                            >
+                              <Download className="w-2.5 h-2.5 text-amber-500 shrink-0" />
+                              <span>Save QR Code</span>
+                            </button>
+                          </div>
+
+                          <button
+                            type="button"
+                            onClick={() => setQrShareContact(null)}
+                            className="w-full bg-slate-800 hover:bg-slate-750 text-slate-200 font-extrabold text-[8px] py-1.5 rounded-lg uppercase tracking-wide cursor-pointer text-center transition-all"
+                          >
+                            Close
+                          </button>
+                        </div>
+                      </div>
+                    </div>
+                  )}
+
+                  {isQrScannerOpen && (
+                    <div id="contact-qr-scan-modal" className="absolute inset-0 bg-slate-950/95 backdrop-blur-md flex items-center justify-center p-4 z-55 animate-[fadeIn_0.12s_ease-out]">
+                      <div className="bg-slate-900 border border-emerald-500/30 p-5 rounded-2xl w-full max-w-[280px] shadow-2xl relative space-y-4 text-left">
+                        <div className="flex items-center justify-between border-b border-slate-800/85 pb-2.5">
+                          <div className="flex items-center gap-2 text-emerald-400">
+                            <Camera className="w-5 h-5 text-emerald-400 shrink-0" />
+                            <div className="flex flex-col">
+                              <span className="text-[10px] font-black uppercase tracking-wider">Scan QR Contact Card</span>
+                              <span className="text-[7px] text-zinc-400 font-mono">LIVE FEED CAMERA READ</span>
+                            </div>
+                          </div>
+                          <button
+                            type="button"
+                            onClick={stopQrScanner}
+                            className="p-1 rounded-md bg-slate-950 hover:bg-slate-800 text-slate-400 hover:text-white border border-slate-850 cursor-pointer pointer-events-auto transition-colors font-bold text-[8px]"
+                          >
+                            ×
+                          </button>
+                        </div>
+
+                        {qrScanError ? (
+                          <div className="bg-red-950/40 border border-red-900/45 p-3 rounded-xl text-center space-y-2">
+                            <div className="text-red-400 text-[10px] font-bold">Camera Access Error</div>
+                            <p className="text-zinc-400 text-[8px] leading-relaxed font-mono">{qrScanError}</p>
+                            <button
+                              type="button"
+                              onClick={startQrScanner}
+                              className="px-3 py-1 bg-red-900 hover:bg-red-800 text-white rounded text-[8px] font-mono cursor-pointer transition-all"
+                            >
+                              Retry Access
+                            </button>
+                          </div>
+                        ) : (
+                          <div className="relative aspect-square w-full bg-slate-950 rounded-xl overflow-hidden border border-slate-800 flex items-center justify-center select-none shadow-inner">
+                            {/* The Live Video Element */}
+                            <video
+                              ref={scannerVideoRef}
+                              className="absolute inset-0 w-full h-full object-cover select-none pointer-events-auto"
+                              muted
+                              playsInline
+                            />
+
+                            {/* Hidden canvas for processing frame data */}
+                            <canvas
+                              ref={scannerCanvasRef}
+                              className="hidden"
+                            />
+
+                            {/* Corner Scanning Brackets Overlay */}
+                            <div className="absolute inset-8 border border-emerald-400/25 pointer-events-none flex flex-col justify-between">
+                              <div className="flex justify-between">
+                                <div className="w-3.5 h-3.5 border-t-2 border-l-2 border-emerald-400/90 rounded-tl-sm"></div>
+                                <div className="w-3.5 h-3.5 border-t-2 border-r-2 border-emerald-400/90 rounded-tr-sm"></div>
+                              </div>
+                              <div className="flex justify-between">
+                                <div className="w-3.5 h-3.5 border-b-2 border-l-2 border-emerald-400/90 rounded-bl-sm"></div>
+                                <div className="w-3.5 h-3.5 border-b-2 border-r-2 border-emerald-400/90 rounded-br-sm"></div>
+                              </div>
+                            </div>
+
+                            {/* Animated Scanning Horizontal Line */}
+                            <div className="absolute left-6 right-6 h-[1px] bg-gradient-to-r from-transparent via-emerald-400/80 to-transparent animate-[scanLine_2s_infinite_linear] shadow-[0_0_8px_rgba(52,211,153,0.6)] pointer-events-none" />
+
+                            <span className="absolute bottom-2 left-0 right-0 text-[6.5px] font-mono text-emerald-400 text-center select-none bg-slate-950/80 mx-4 py-0.5 rounded backdrop-blur-sm shadow tracking-wider animate-pulse">
+                              ALIGN QR CODE IN VIEWPORT
+                            </span>
+                          </div>
+                        )}
+
+                        <div className="text-[7.5px] text-zinc-400 bg-slate-950/40 p-2 rounded-lg border border-slate-850/50 leading-relaxed font-sans italic">
+                          💡 Align any standard vCard QR code or plain-text credentials in the viewfinder. The device will automatically decode, parse name & phone numbers, and register them instantly.
+                        </div>
+
+                        <div className="flex gap-2 pt-2 border-t border-slate-800/60">
+                          <button
+                            type="button"
+                            onClick={stopQrScanner}
+                            className="flex-1 bg-slate-800 hover:bg-slate-750 text-slate-200 font-extrabold text-[8px] py-1.5 rounded-lg uppercase tracking-wide cursor-pointer text-center transition-all"
+                          >
+                            Cancel
+                          </button>
+                        </div>
+                      </div>
+                    </div>
+                  )}
+
+                  {/* Custom Context Menu Overlay for Contact Card right-click/long-press */}
+                  {contactContextMenu && (
+                    <div 
+                      className="absolute inset-0 z-50 overflow-hidden cursor-default"
+                      onClick={() => setContactContextMenu(null)}
+                      onContextMenu={(e) => {
+                        e.preventDefault();
+                        setContactContextMenu(null);
+                      }}
+                    >
+                      {/* Transparent overlay backdrop that dismisses on click */}
+                      <div className="absolute inset-0 bg-slate-950/20 backdrop-blur-[0.5px]" />
+                      
+                      {/* Floating dropdown menu card */}
+                      <div 
+                        className="absolute bg-slate-900 border border-slate-750/90 rounded-xl shadow-2xl p-1.5 w-44 z-55 animate-[fadeIn_0.08s_ease-out] select-none text-left"
+                        style={{ 
+                          left: `${contactContextMenu.clientX}px`, 
+                          top: `${contactContextMenu.clientY}px` 
+                        }}
+                        onClick={(e) => e.stopPropagation()}
+                      >
+                        <div className="px-2 py-1.5 border-b border-slate-800 text-[7px] uppercase font-mono font-black text-slate-400 tracking-wider flex items-center justify-between">
+                          <span>Responder Settings</span>
+                          <span className="text-[6.5px] bg-slate-950 px-1 rounded text-teal-400 font-extrabold">{contactContextMenu.contact.group || 'Other'}</span>
+                        </div>
+
+                        <div className="py-1 space-y-0.5">
+                          {/* Pin to top Toggle Action */}
+                          <button
+                            type="button"
+                            onClick={() => {
+                              const cid = contactContextMenu.contact.id;
+                              const isPinned = pinnedContactIds.includes(cid);
+                              if (isPinned) {
+                                setPinnedContactIds(prev => prev.filter(id => id !== cid));
+                                addLog('info', `📌 Unpinned contact "${contactContextMenu.contact.name}" from priority top.`);
+                              } else {
+                                setPinnedContactIds(prev => [...prev, cid]);
+                                addLog('success', `📌 Pinned contact "${contactContextMenu.contact.name}" to top priorities.`);
+                              }
+                              setContactContextMenu(null);
+                            }}
+                            className="w-full text-left px-2 py-1.5 text-[8.5px] font-bold text-slate-200 hover:text-white hover:bg-slate-800/80 rounded-lg flex items-center gap-2 cursor-pointer transition-colors"
+                          >
+                            {pinnedContactIds.includes(contactContextMenu.contact.id) ? (
+                              <>
+                                <PinOff className="w-3.5 h-3.5 text-zinc-400 shrink-0" />
+                                <span>Unpin from Top</span>
+                              </>
+                            ) : (
+                              <>
+                                <Pin className="w-3.5 h-3.5 text-amber-500 shrink-0 transform -rotate-45" />
+                                <span className="font-extrabold text-amber-400">Pin to Top</span>
+                              </>
+                            )}
+                          </button>
+
+                          {/* Email Action button */}
+                          <button
+                            type="button"
+                            onClick={() => {
+                              if (contactContextMenu.contact.email) {
+                                window.location.href = `mailto:${contactContextMenu.contact.email}`;
+                                addLog('success', `✉️ Dispatched email carrier package to SMTP server: ${contactContextMenu.contact.email}`);
+                              } else {
+                                addLog('warning', `⚠️ No email defined for contact "${contactContextMenu.contact.name}".`);
+                              }
+                              setContactContextMenu(null);
+                            }}
+                            className={`w-full text-left px-2 py-1.5 text-[8.5px] font-bold rounded-lg flex items-center gap-2 cursor-pointer transition-colors ${
+                              contactContextMenu.contact.email 
+                                ? 'text-slate-200 hover:text-white hover:bg-slate-800/80' 
+                                : 'text-slate-500 cursor-not-allowed opacity-50'
+                            }`}
+                          >
+                            <Mail className="w-3.5 h-3.5 text-sky-400 shrink-0" />
+                            <div className="flex flex-col min-w-0">
+                              <span>Email Direct</span>
+                              {contactContextMenu.contact.email ? (
+                                <span className="text-[6.5px] text-zinc-500 font-mono truncate">{contactContextMenu.contact.email}</span>
+                              ) : (
+                                <span className="text-[6.5px] text-zinc-650 font-mono italic">No email defined</span>
+                              )}
+                            </div>
+                          </button>
+
+                          {/* View history Action option */}
+                          <button
+                            type="button"
+                            onClick={() => {
+                              setHistorySelectedContact(contactContextMenu.contact);
+                              setContactContextMenu(null);
+                            }}
+                            className="w-full text-left px-2 py-1.5 text-[8.5px] font-bold text-slate-200 hover:text-white hover:bg-slate-800/80 rounded-lg flex items-center gap-2 cursor-pointer transition-colors"
+                          >
+                            <History className="w-3.5 h-3.5 text-teal-400 shrink-0" />
+                            <span>View History Logs</span>
+                          </button>
+                        </div>
+                      </div>
+                    </div>
+                  )}
+
+                  {/* Contact Dispatch History Log Modal */}
+                  {historySelectedContact && (
+                    <div id="contact-history-modal" className="absolute inset-0 bg-slate-950/95 backdrop-blur flex items-center justify-center p-4 z-55 animate-[fadeIn_0.12s_ease-out]">
+                      <div className="bg-slate-900 border border-slate-800 p-5 rounded-2xl w-full max-w-[280px] shadow-2xl relative space-y-4 text-left max-h-[85%] flex flex-col justify-between">
+                        
+                        {/* Header area */}
+                        <div className="flex items-center justify-between border-b border-slate-800 pb-2.5 shrink-0">
+                          <div className="flex items-center gap-2 text-teal-400">
+                            <History className="w-4 h-4 text-teal-500" />
+                            <div className="flex flex-col">
+                              <span className="text-[10px] font-black uppercase tracking-wider">Responder Ledger</span>
+                              <span className="text-[6px] text-teal-500/85 font-mono">ENCRYPTED DISPATCH TRACE</span>
+                            </div>
+                          </div>
+                          
+                          <button
+                            type="button"
+                            onClick={() => setHistorySelectedContact(null)}
+                            className="p-1 rounded bg-slate-950 hover:bg-slate-800 border border-slate-850 text-slate-400 hover:text-white cursor-pointer"
+                          >
+                            <XCircle className="w-3.5 h-3.5" />
+                          </button>
+                        </div>
+
+                        {/* Profile Summary Card inside Ledger */}
+                        <div className="bg-slate-950/80 p-2.5 rounded-lg border border-slate-850 flex items-center gap-2 shrink-0">
+                          <div className="w-8 h-8 rounded-full overflow-hidden shrink-0 border border-slate-800 bg-slate-900 flex items-center justify-center">
+                            {historySelectedContact.profilePhoto ? (
+                              <img 
+                                src={historySelectedContact.profilePhoto} 
+                                alt="" 
+                                className="w-full h-full object-cover" 
+                                referrerPolicy="no-referrer"
+                              />
+                            ) : (
+                              <User className="w-5 h-5 text-zinc-400" />
+                            )}
+                          </div>
+                          <div className="min-w-0 flex-1">
+                            <h4 className="text-[9px] font-black text-slate-200 truncate">{historySelectedContact.name}</h4>
+                            <div className="text-[7px] text-zinc-500 font-mono truncate">{historySelectedContact.phone}</div>
+                          </div>
+                          <span className="text-[6.5px] uppercase font-black px-1.5 py-0.5 rounded bg-slate-900 border border-slate-800 text-teal-400">
+                            {historySelectedContact.group || 'Other'}
+                          </span>
+                        </div>
+
+                        {/* Dispatch Event Logs Area */}
+                        <div className="flex-1 overflow-y-auto pr-1 space-y-2 min-h-0 bg-slate-950/40 p-2 rounded-lg border border-slate-850/60 max-h-[180px]">
+                          <div className="text-[7px] font-mono uppercase text-zinc-500 tracking-wider font-extrabold border-b border-slate-900 pb-1">
+                            Local Terminal Log Matches:
+                          </div>
+
+                          {(() => {
+                            const nameLower = historySelectedContact.name.toLowerCase();
+                            const matchedLogs = logs.filter(l => 
+                              l.message.toLowerCase().includes(nameLower) ||
+                              (historySelectedContact.phone && l.message.includes(historySelectedContact.phone)) ||
+                              (historySelectedContact.email && l.message.toLowerCase().includes(historySelectedContact.email.toLowerCase()))
+                            );
+
+                            if (matchedLogs.length === 0) {
+                              return (
+                                <div className="space-y-1.5 font-mono text-[7px] text-zinc-400">
+                                  <div className="flex gap-1 items-start text-zinc-500">
+                                    <span className="text-emerald-500">✔</span>
+                                    <span>[05:22:10] Responder registered successfully in Local secure storage arrays.</span>
+                                  </div>
+                                  <div className="flex gap-1 items-start text-zinc-500">
+                                    <span className="text-emerald-500">✔</span>
+                                    <span>[05:22:11] Priority automated GSM/SMTP communication channels vetted & ready.</span>
+                                  </div>
+                                  <div className="flex gap-1 items-start text-zinc-650 italic">
+                                    <span>No active SOS or low battery warning dispatches recorded yet in this session.</span>
+                                  </div>
+                                </div>
+                              );
+                            }
+
+                            return matchedLogs.map((log) => (
+                              <div key={log.id} className="p-1 px-1.5 border border-slate-900 bg-slate-950/80 rounded font-mono text-[7px] leading-tight space-y-0.5">
+                                <div className="flex items-center justify-between text-[6px]">
+                                  <span className="text-zinc-500">🕒 {log.timestamp}</span>
+                                  <span className={`uppercase font-black px-0.5 px-1 rounded ${
+                                    log.type === 'alert' ? 'bg-red-950/50 text-red-500' :
+                                    log.type === 'success' ? 'bg-emerald-950/50 text-emerald-500' :
+                                    log.type === 'warning' ? 'bg-amber-950/50 text-amber-500' :
+                                    'bg-zinc-900 text-zinc-400'
+                                  }`}>
+                                    {log.type}
+                                  </span>
+                                </div>
+                                <div className="text-zinc-300 break-words">{log.message}</div>
+                              </div>
+                            ));
+                          })()}
+                        </div>
+
+                        {/* Bottom Actions area */}
+                        <div className="pt-2 border-t border-slate-800 shrink-0">
+                          <button
+                            type="button"
+                            onClick={() => setHistorySelectedContact(null)}
+                            className="w-full bg-slate-800 hover:bg-slate-700 text-slate-100 font-extrabold text-[9px] py-1.5 rounded-lg uppercase tracking-wide cursor-pointer text-center"
+                          >
+                            Close Ledger
+                          </button>
+                        </div>
+
                       </div>
                     </div>
                   )}
