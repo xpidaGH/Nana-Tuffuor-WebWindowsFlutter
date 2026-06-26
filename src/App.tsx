@@ -31,17 +31,15 @@ import EmergencySubPage from './components/EmergencySubPage';
 import RedAlertSubPage from './components/RedAlertSubPage';
 import ReceiveEmergenciesSubPage from './components/ReceiveEmergenciesSubPage';
 import DeveloperConsole from './components/DeveloperConsole';
-
-const EMERGENCY_PALETTES = [
-  { name: 'SOS Yellow', fg: '000000', bg: 'facc15', label: 'SOS High-Vis Yellow', desc: 'Industry-standard warning high-contrast (Black on Yellow)' },
-  { name: 'Danger Red', fg: 'ffffff', bg: 'dc2626', label: 'Danger Beacon Crimson', desc: 'Emergency response beacon (White on Red)' },
-  { name: 'SAR Orange', fg: '000000', bg: 'f97316', label: 'Search & Rescue Orange', desc: 'Extreme weather SAR visibility (Black on Orange)' },
-  { name: 'Cyan Signal', fg: '083344', bg: '22d3ee', label: 'Signal Cyan Highlight', desc: 'High-frequency night illumination (Dark Cyan on Cyan)' },
-  { name: 'Toxic Volt', fg: '000000', bg: 'a3e635', label: 'Toxic Biohazard Volt', desc: 'Toxic advisory daylight contrast (Black on Volt Green)' },
-  { name: 'Night Ops', fg: 'ffffff', bg: '000000', label: 'Tactical Matte Black', desc: 'Military-grade absolute dark contrast (White on Black)' },
-  { name: 'Navy Alert', fg: 'ffffff', bg: '1d4ed8', label: 'Deep Blue Advisory', desc: 'Civilian warning signal (White on Blue)' },
-  { name: 'Daylight Mono', fg: '000000', bg: 'ffffff', label: 'Absolute Mono', desc: 'Standard high-reflection contrast (Black on White)' }
-];
+import {
+  EMERGENCY_PALETTES,
+  DEFAULT_CONTACTS,
+  DEFAULT_SETTINGS,
+  getInitialRecentAlerts,
+  INITIAL_FOLDERS,
+  SHIELD_SVG,
+  DANGER_SVG
+} from './data/constants';
 
 export default function App() {
   // Device Layout parameters
@@ -92,11 +90,7 @@ export default function App() {
         // Fallback to default list below
       }
     }
-    return [
-      { id: '1', name: 'Nana K. Oppong', phone: '+233244112233', email: 'oppong@grandrespond.org', whatsApp: '+233244111222', group: 'Family', quickAction: 'location', lastContacted: '2026-06-21T18:00:00-07:00', alertFrequency: 14, tags: ['Primary', 'Uncle'] },
-      { id: '2', name: 'Dr. Evelyn Mensah', phone: '+233204998877', email: 'mensah.evelyn@healthrescue.com', whatsApp: '+233204998877', group: 'Emergency Services', quickAction: 'call', lastContacted: '2026-06-22T04:19:00-07:00', alertFrequency: 8, tags: ['On-Call', 'Physician'] },
-      { id: '3', name: 'Inspector Arthur', phone: '+233271100223', email: 'arthur.crimesec@police.gov', whatsApp: '+233271100223', group: 'Police', quickAction: 'sms', lastContacted: '2026-06-19T10:30:00-07:00', alertFrequency: 2, tags: ['Station-1', 'Liaison'] },
-    ];
+    return DEFAULT_CONTACTS;
   });
 
   useEffect(() => {
@@ -1399,49 +1393,7 @@ export default function App() {
   };
 
   // General app-wide responsive settings
-  const [settings, setSettings] = useState<GeneralSettings>({
-    deviceId: '',
-    receiveEmergencies: true,
-    predefinedMessages: {
-      assault: 'ASSAULT THREAT ENCOUNTERED. EMERGENCY SENSORS ACTIVE.',
-      intruder: 'INTRUSION DETECTED AT MY PRIVATE SANCTUARY.',
-      general: 'GENERAL SOS INCIDENT FIRED.',
-      medical: 'HEALTH FAILURE ALERT. DISPATCH MEDICAL RESCUE.',
-      road: 'VEHICULAR CRASH DISPATCH ALARM.',
-      fire: 'FLAME ESCALATION EMERGENCY ALARM.',
-      redAlertAlert: 'RED ALERT! SATELLITE WATCH INITIATED.',
-      redAlertOkay: 'SAFE AND SOUND BUT STILL UNDER HIGH WATCH.',
-      redAlertSafe: 'SAFE CORRIDOR GAINED. SYSTEM DOWN.',
-      anxiousTripsAlert: 'ANXIOUS TRIP TRIGGERED. RESPONDENTS EN ROUTE.',
-      anxiousTripsOkay: 'TRIP SAFE REPORT SECURED.',
-      anxiousTripsSafe: 'TRIP DESTINATION GAINED SAFELY.',
-      duress: 'DURESS LOCK/UNLOCK TRANSITION RECORDED. SILENT AUTOMATED SOS ACTIVE.',
-    },
-    userEmail: 'tuffuornana@gmail.com',
-    userWhatsApp: '+233 24 412 8901',
-    pictureInterval: 6, // 6 seconds
-    respondents: [],
-    silentSms: false,
-    enabledGroups: ['Family', 'Emergency Services', 'Police', 'Other'],
-    panicMode: false,
-    limitGpsOnLowBattery: true,
-    gpsLowBatteryInterval: 30, // Default 30s instead of normal high-frequency
-    disableRadiosOnLowBattery: true,
-    doubleTapStatusBarToSos: false,
-    silentGpsUpdates: false,
-    lockScreenTimeout: true,
-    autoSendSmsDuress: false,
-    powerSaveScheduleEnabled: false,
-    powerSaveScheduleStartHour: 22,
-    powerSaveScheduleEndHour: 6,
-    adaptiveDrainEnabled: false,
-    adaptiveDrainGpsInterval: 45,
-    adaptiveDrainRadioThrottled: false,
-    adaptiveDrainPrediction: 'Awaiting first AI optimization telemetry...',
-    adaptiveDrainTimeline: 'N/A',
-    adaptiveDrainLastCalculated: '',
-    sosStyle: 'Pulsing Red',
-  });
+  const [settings, setSettings] = useState<GeneralSettings>(DEFAULT_SETTINGS);
 
   // Sync settings respondents list with state contacts list
   useEffect(() => {
@@ -1496,17 +1448,7 @@ export default function App() {
   }, [settings.adaptiveDrainEnabled, batteryPower, selectedEmergency, deviceMode, logs.length]);
 
   // Directory Folders database structures
-  const [folders, setFolders] = useState<FileItem[]>([
-    {
-      id: 'root-nanados',
-      name: 'NanaSOS_Memory_Root',
-      type: 'folder',
-      path: '/assets/nanasos',
-      children: [
-        { id: 'guide', name: 'NanaSOS_Installation_Manifest.txt', type: 'file', path: '/assets/nanasos/manifest.txt', size: '2 KB' }
-      ]
-    }
-  ]);
+  const [folders, setFolders] = useState<FileItem[]>(INITIAL_FOLDERS);
 
   const [sosSenders, setSosSenders] = useState<Array<{ phone: string; name: string; deviceId: string; lastMessage: string; gps: { lat: number; lng: number } }>>([]);
 
@@ -1905,38 +1847,7 @@ export default function App() {
       const saved = localStorage.getItem('nanasos_recent_alerts');
       if (saved) return JSON.parse(saved);
     } catch (e) {}
-    return [
-      {
-        id: 'hist-1',
-        timestamp: new Date(Date.now() - 3600000 * 4).toLocaleString(),
-        type: 'MEDICAL',
-        title: 'Medical Distress Alert',
-        outcome: 'Completed (Ambulance Arrived)',
-        phone: '+233 24 551 2942',
-        sender: 'Self (Triggered manually)',
-        gps: { lat: 5.6042, lng: -0.1872 }
-      },
-      {
-        id: 'hist-2',
-        timestamp: new Date(Date.now() - 3600000 * 24).toLocaleString(),
-        type: 'INTRUDER',
-        title: 'Intruder Threat Detected',
-        outcome: 'Suppressed / Danger Passed',
-        phone: '+233 24 412 8901',
-        sender: 'AI Camera Vision Trigger',
-        gps: { lat: 5.6052, lng: -0.1895 }
-      },
-      {
-        id: 'hist-3',
-        timestamp: new Date(Date.now() - 3600000 * 48).toLocaleString(),
-        type: 'ASSAULT',
-        title: 'Silent Volume Hardware Override',
-        outcome: 'Dispatched (Respondents Alerted)',
-        phone: '+233 20 882 1109',
-        sender: 'External Covert Trigger',
-        gps: { lat: 5.6011, lng: -0.1840 }
-      }
-    ];
+    return getInitialRecentAlerts();
   });
 
   useEffect(() => {
@@ -6983,8 +6894,7 @@ export default function App() {
                                   <button
                                     type="button"
                                     onClick={() => {
-                                      const shieldSvg = `data:image/svg+xml;utf8,<svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="%232dd4bf" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"><path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"/></svg>`;
-                                      setQrOverlayLogo(shieldSvg);
+                                      setQrOverlayLogo(SHIELD_SVG);
                                       addLog('info', '🧩 Set QR logo to Security Shield badge');
                                     }}
                                     className={`px-1.5 py-0.5 rounded border text-[5.5px] font-mono transition-all flex items-center gap-0.5 cursor-pointer ${
@@ -7001,8 +6911,7 @@ export default function App() {
                                   <button
                                     type="button"
                                     onClick={() => {
-                                      const dangerSvg = `data:image/svg+xml;utf8,<svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="%23f43f5e" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"><path d="m21.73 18-8-14a2 2 0 0 0-3.48 0l-8 14A2 2 0 0 0 4 21h16a2 2 0 0 0 1.73-3Z"/><line x1="12" y1="9" x2="12" y2="13"/><line x1="12" y1="17" x2="12.01" y2="17"/></svg>`;
-                                      setQrOverlayLogo(dangerSvg);
+                                      setQrOverlayLogo(DANGER_SVG);
                                       addLog('info', '🧩 Set QR logo to SOS Alert indicator');
                                     }}
                                     className={`px-1.5 py-0.5 rounded border text-[5.5px] font-mono transition-all flex items-center gap-0.5 cursor-pointer ${
@@ -7790,8 +7699,7 @@ export default function App() {
                                   aria-checked={showQrOverlay && !!qrOverlayLogo}
                                   onClick={() => {
                                     if (!qrOverlayLogo) {
-                                      const shieldSvg = `data:image/svg+xml;utf8,<svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="%232dd4bf" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"><path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"/></svg>`;
-                                      setQrOverlayLogo(shieldSvg);
+                                      setQrOverlayLogo(SHIELD_SVG);
                                       setShowQrOverlay(true);
                                       addLog('success', '🧩 Safety Shield emblem applied as default overlay logo.');
                                     } else {
@@ -7838,8 +7746,7 @@ export default function App() {
                               id="qr-logo-visibility-toggle"
                               onClick={() => {
                                 if (!qrOverlayLogo) {
-                                  const shieldSvg = `data:image/svg+xml;utf8,<svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="%232dd4bf" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"><path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"/></svg>`;
-                                  setQrOverlayLogo(shieldSvg);
+                                  setQrOverlayLogo(SHIELD_SVG);
                                   setShowQrOverlay(true);
                                   addLog('success', '🧩 Safety Shield emblem applied as default overlay logo.');
                                 } else {
