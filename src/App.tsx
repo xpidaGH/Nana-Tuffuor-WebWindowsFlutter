@@ -4,7 +4,8 @@ import {
   AlertTriangle, Navigation, Battery, Smartphone, SmartphoneNfc, Wifi, Bluetooth, Languages,
   HelpCircle, VolumeX, RefreshCw, XCircle, Users, Check, ExternalLink, ShieldCheck, Camera, HelpCircle as HelpIcon,
   Phone, PhoneOff, User, Music, Clock, Calendar, MicOff, Volume2, BarChart2, Activity, Plus, Trash2, Edit2, Search,
-  MoreVertical, Zap, Download, Upload, Pin, PinOff, Mail, History, QrCode, FileJson
+  MoreVertical, Zap, Download, Upload, Pin, PinOff, Mail, History, QrCode, FileJson, Copy, Printer, RotateCw, Eye, EyeOff, Maximize2,
+  Tv, Play, Pause
 } from 'lucide-react';
 import {
   ResponsiveContainer,
@@ -24,11 +25,23 @@ import {
 } from './types';
 import { i18nTranslations, languagesList } from './data/i18n';
 import jsQR from 'jsqr';
+import { jsPDF } from 'jspdf';
 import MapContainer from './components/MapContainer';
 import EmergencySubPage from './components/EmergencySubPage';
 import RedAlertSubPage from './components/RedAlertSubPage';
 import ReceiveEmergenciesSubPage from './components/ReceiveEmergenciesSubPage';
 import DeveloperConsole from './components/DeveloperConsole';
+
+const EMERGENCY_PALETTES = [
+  { name: 'SOS Yellow', fg: '000000', bg: 'facc15', label: 'SOS High-Vis Yellow', desc: 'Industry-standard warning high-contrast (Black on Yellow)' },
+  { name: 'Danger Red', fg: 'ffffff', bg: 'dc2626', label: 'Danger Beacon Crimson', desc: 'Emergency response beacon (White on Red)' },
+  { name: 'SAR Orange', fg: '000000', bg: 'f97316', label: 'Search & Rescue Orange', desc: 'Extreme weather SAR visibility (Black on Orange)' },
+  { name: 'Cyan Signal', fg: '083344', bg: '22d3ee', label: 'Signal Cyan Highlight', desc: 'High-frequency night illumination (Dark Cyan on Cyan)' },
+  { name: 'Toxic Volt', fg: '000000', bg: 'a3e635', label: 'Toxic Biohazard Volt', desc: 'Toxic advisory daylight contrast (Black on Volt Green)' },
+  { name: 'Night Ops', fg: 'ffffff', bg: '000000', label: 'Tactical Matte Black', desc: 'Military-grade absolute dark contrast (White on Black)' },
+  { name: 'Navy Alert', fg: 'ffffff', bg: '1d4ed8', label: 'Deep Blue Advisory', desc: 'Civilian warning signal (White on Blue)' },
+  { name: 'Daylight Mono', fg: '000000', bg: 'ffffff', label: 'Absolute Mono', desc: 'Standard high-reflection contrast (Black on White)' }
+];
 
 export default function App() {
   // Device Layout parameters
@@ -120,14 +133,496 @@ export default function App() {
   const [quickContactSearch, setQuickContactSearch] = useState('');
   const [quickContactSortBy, setQuickContactSortBy] = useState<'none' | 'name' | 'group' | 'lastContacted' | 'alertFrequency'>('none');
   const [contactFormQuickAction, setContactFormQuickAction] = useState<'location' | 'call' | 'sms' | 'none'>('none');
+  
+  // Real-time dynamic phone number and WhatsApp validation derived states
+  const contactFormPhoneCleaned = contactFormPhone.replace(/[\s\-()]/g, '');
+  const isContactFormPhoneValid = /^\+[1-9]\d{6,14}$/.test(contactFormPhoneCleaned);
+  
+  const contactFormWhatsAppCleaned = contactFormWhatsApp.replace(/[\s\-()]/g, '');
+  const isContactFormWhatsAppValid = contactFormWhatsApp.trim() === '' || /^\+[1-9]\d{6,14}$/.test(contactFormWhatsAppCleaned);
+
   const [activeQuickActionCardId, setActiveQuickActionCardId] = useState<string | null>(null);
   const [deleteConfirmContact, setDeleteConfirmContact] = useState<Contact | null>(null);
   const [qrShareContact, setQrShareContact] = useState<Contact | null>(null);
+  const [generatedQrDataUrl, setGeneratedQrDataUrl] = useState<string | null>(null);
+  const [isGeneratingQr, setIsGeneratingQr] = useState(false);
+  const [isPrintingAllSelected, setIsPrintingAllSelected] = useState(false);
+  const [qrError, setQrError] = useState(false);
+  const [qrPreviewMode, setQrPreviewMode] = useState<'standard' | 'covert'>('standard');
+  const covertCanvasRef = useRef<HTMLCanvasElement | null>(null);
+  const [qrOverlayLogo, setQrOverlayLogo] = useState<string | null>(null);
+  const [showQrOverlay, setShowQrOverlay] = useState<boolean>(true);
+  const [qrRotation, setQrRotation] = useState<number>(0);
+  const [qrScale, setQrScale] = useState<number>(100);
+  const [qrDisplaySize, setQrDisplaySize] = useState<number>(100);
+  const [qrPrintBorder, setQrPrintBorder] = useState<boolean>(true);
+  const [qrPrintBorderWidth, setQrPrintBorderWidth] = useState<'thin' | 'medium' | 'thick'>('thin');
+  const [qrPrintBorderColor, setQrPrintBorderColor] = useState<string>('#cbd5e1');
+  const [qrPrintDpi, setQrPrintDpi] = useState<'standard' | 'high' | 'ultra'>('standard');
+  const [qrBorderPreset, setQrBorderPreset] = useState<'none' | 'minimalist' | 'rounded' | 'shadowed' | 'dotted' | 'double' | 'grooved' | 'thin' | 'solid' | 'dashed' | 'pulsing'>('minimalist');
+  const [qrPulseIntensity, setQrPulseIntensity] = useState<number>(5);
+  const [qrPulseSpeed, setQrPulseSpeed] = useState<number>(1.6);
+  const [qrBorderWidthSlider, setQrBorderWidthSlider] = useState<number>(3);
+  const [qrBorderColorCustom, setQrBorderColorCustom] = useState<string>('#14b8a6');
+  const [qrPrintPadding, setQrPrintPadding] = useState<number>(8);
+  const [qrInnerPadding, setQrInnerPadding] = useState<number>(4);
+  const [qrPrintMargin, setQrPrintMargin] = useState<number>(4);
+  const [qrPatternDensity, setQrPatternDensity] = useState<number>(2); // 1 = Low, 2 = Medium, 3 = High, 4 = Ultra
+  const [qrPrintAllSelected, setQrPrintAllSelected] = useState<boolean>(false);
+  const [qrHistory, setQrHistory] = useState<Record<string, Array<{ fg: string; bg: string; dataUrl: string; timestamp: number }>>>({});
+  const [selectedHistoryItem, setSelectedHistoryItem] = useState<{ fg: string; bg: string; dataUrl: string; timestamp: number } | null>(null);
+  const [qrHistorySort, setQrHistorySort] = useState<'recent' | 'theme'>('recent');
+  const [qrFgColor, setQrFgColor] = useState<string>('2dd4bf');
+  const [qrBgColor, setQrBgColor] = useState<string>('020617');
+  const [qrBgTransparent, setQrBgTransparent] = useState<boolean>(false);
+  const [qrBgOpacity, setQrBgOpacity] = useState<number>(100);
+  const [covertNoiseStrength, setCovertNoiseStrength] = useState<number>(50);
+  const [currentEmergencyPaletteIndex, setCurrentEmergencyPaletteIndex] = useState<number>(-1);
+
+  // --- START OF AI VIDEO WALKTHROUGHS STATE AND LOGIC ---
+  const VIDEO_GUIDES = [
+    {
+      id: 'g8_O-8ZscO4',
+      screen: ScreenType.HOME,
+      title: 'Home Dashboard Walkthrough',
+      description: 'Learn to use standard SOS triggers, haptic pulse feedback, and coarse/fine GPS coordinates.',
+    },
+    {
+      id: 'HcyV_tCbeS4',
+      screen: ScreenType.EMERGENCY_SUB,
+      title: 'Emergency Dispatch Walkthrough',
+      description: 'Overview of immediate contact pinging, custom safety scripts, and ambient fake incoming dials.',
+    },
+    {
+      id: 'eZ7N7B-A4tM',
+      screen: ScreenType.RED_ALERT_SUB,
+      title: 'Red Alert & Stealth Capture',
+      description: 'Setting up security timers, duress passcodes, and triggering automated background audio/picture capture.',
+    },
+    {
+      id: 'lP-zI9qit70',
+      screen: ScreenType.RECEIVE_EMERGENCIES,
+      title: 'Incident Monitor & Responder GPS Maps',
+      description: 'Tracking live outgoing SOS beacon coordinates and synchronizing with remote search/rescue teams.',
+    },
+    {
+      id: '4m18jD5V308',
+      screen: ScreenType.SETTINGS,
+      title: 'Privacy Preferences & Covert Triggers',
+      description: 'Configuring device layout models, status bar double-tap quick-launch, and haptic engine diagnostics.',
+    },
+  ];
+
+  const ytPlayerRef = useRef<HTMLIFrameElement | null>(null);
+  const [currentVideoId, setCurrentVideoId] = useState<string>('g8_O-8ZscO4');
+  const [autoSyncVideoGuide, setAutoSyncVideoGuide] = useState<boolean>(true);
+  const [videoIsPlaying, setVideoIsPlaying] = useState<boolean>(false);
+
+  const playVideoGuide = () => {
+    if (ytPlayerRef.current) {
+      ytPlayerRef.current.contentWindow?.postMessage(
+        JSON.stringify({ event: 'command', func: 'playVideo', args: [] }),
+        '*'
+      );
+      setVideoIsPlaying(true);
+      const activeGuide = VIDEO_GUIDES.find(g => g.id === currentVideoId);
+      addLog('success', `🎬 [AI Video Guide] Playing walkthrough: "${activeGuide?.title || 'Walkthrough'}"`);
+    }
+  };
+
+  const pauseVideoGuide = () => {
+    if (ytPlayerRef.current) {
+      ytPlayerRef.current.contentWindow?.postMessage(
+        JSON.stringify({ event: 'command', func: 'pauseVideo', args: [] }),
+        '*'
+      );
+      setVideoIsPlaying(false);
+      addLog('info', `🎬 [AI Video Guide] Walkthrough paused.`);
+    }
+  };
+
+  const toggleVideoGuide = () => {
+    if (videoIsPlaying) {
+      pauseVideoGuide();
+    } else {
+      playVideoGuide();
+    }
+  };
+
+  // Synchronize guide video with screen navigation when auto-sync is enabled
+  useEffect(() => {
+    if (autoSyncVideoGuide) {
+      const screenGuides: Record<string, string> = {
+        [ScreenType.HOME]: 'g8_O-8ZscO4',
+        [ScreenType.EMERGENCY_SUB]: 'HcyV_tCbeS4',
+        [ScreenType.RED_ALERT_SUB]: 'eZ7N7B-A4tM',
+        [ScreenType.RECEIVE_EMERGENCIES]: 'lP-zI9qit70',
+        [ScreenType.SETTINGS]: '4m18jD5V308',
+      };
+      const matchedVideoId = screenGuides[currentScreen];
+      if (matchedVideoId && matchedVideoId !== currentVideoId) {
+        setCurrentVideoId(matchedVideoId);
+        addLog('info', `🎬 [AI Guide Sync] Screen navigation to ${currentScreen}. Walkthrough updated.`);
+      }
+    }
+  }, [currentScreen, autoSyncVideoGuide, currentVideoId]);
+
+  // Sync internal UI play/pause status when the user interacts with the YouTube player directly
+  useEffect(() => {
+    const handleYTMessage = (e: MessageEvent) => {
+      try {
+        if (typeof e.data === 'string' && e.origin.includes('youtube.com')) {
+          const data = JSON.parse(e.data);
+          if (data.event === 'infoDelivery' && data.info) {
+            if (data.info.playerState === 1) { // Playing state in YouTube API
+              setVideoIsPlaying(true);
+            } else if (data.info.playerState === 2) { // Paused state in YouTube API
+              setVideoIsPlaying(false);
+            }
+          }
+        }
+      } catch (err) {
+        // Safe fail for non-JSON postMessages
+      }
+    };
+    window.addEventListener('message', handleYTMessage);
+    return () => window.removeEventListener('message', handleYTMessage);
+  }, []);
+  // --- END OF AI VIDEO WALKTHROUGHS STATE AND LOGIC ---
+
+  const [saveToThemeHistory, setSaveToThemeHistory] = useState<boolean>(() => {
+    const saved = localStorage.getItem('saveToThemeHistory');
+    return saved !== null ? saved === 'true' : true;
+  });
+
+  const [recentThemes, setRecentThemes] = useState<Array<{ fg: string; bg: string }>>(() => {
+    const saved = localStorage.getItem('recentThemes');
+    return saved ? JSON.parse(saved) : [
+      { fg: '2dd4bf', bg: '020617' },
+      { fg: 'f59e0b', bg: '020617' },
+      { fg: 'f43f5e', bg: '1a0205' },
+      { fg: 'a3e635', bg: '031705' },
+      { fg: '3b82f6', bg: '020617' },
+      { fg: 'd946ef', bg: '13021f' },
+      { fg: '10b981', bg: '021a10' },
+      { fg: '000000', bg: 'ffffff' }
+    ];
+  });
+
+  useEffect(() => {
+    localStorage.setItem('saveToThemeHistory', String(saveToThemeHistory));
+  }, [saveToThemeHistory]);
+
+  useEffect(() => {
+    if (!saveToThemeHistory) return;
+    const cleanFg = qrFgColor.toLowerCase().replace('#', '');
+    const cleanBg = qrBgColor.toLowerCase().replace('#', '');
+    
+    const timer = setTimeout(() => {
+      setRecentThemes((prev) => {
+        if (prev.length > 0 && prev[0].fg.toLowerCase() === cleanFg && prev[0].bg.toLowerCase() === cleanBg) {
+          return prev;
+        }
+        const filtered = prev.filter(t => !(t.fg.toLowerCase() === cleanFg && t.bg.toLowerCase() === cleanBg));
+        const updated = [{ fg: cleanFg, bg: cleanBg }, ...filtered].slice(0, 12);
+        localStorage.setItem('recentThemes', JSON.stringify(updated));
+        return updated;
+      });
+    }, 600);
+
+    return () => clearTimeout(timer);
+  }, [qrFgColor, qrBgColor, saveToThemeHistory]);
+
+  useEffect(() => {
+    if (currentEmergencyPaletteIndex >= 0 && currentEmergencyPaletteIndex < EMERGENCY_PALETTES.length) {
+      const currentPal = EMERGENCY_PALETTES[currentEmergencyPaletteIndex];
+      if (qrFgColor.toLowerCase() !== currentPal.fg.toLowerCase() || qrBgColor.toLowerCase() !== currentPal.bg.toLowerCase()) {
+        setCurrentEmergencyPaletteIndex(-1);
+      }
+    }
+  }, [qrFgColor, qrBgColor, currentEmergencyPaletteIndex]);
+
   const [selectedGroupFilter, setSelectedGroupFilter] = useState<string>('All');
   const [selectedPriorities, setSelectedPriorities] = useState<string[]>(['High', 'Medium', 'Low']);
   const [isPriorityDropdownOpen, setIsPriorityDropdownOpen] = useState(false);
   const [selectedContactIds, setSelectedContactIds] = useState<string[]>([]);
   const [isBulkAssignModalOpen, setIsBulkAssignModalOpen] = useState(false);
+
+  const getPrintBorderStyles = (borderEnabled: boolean, borderWidth: 'thin' | 'medium' | 'thick', preset: 'none' | 'minimalist' | 'rounded' | 'shadowed' | 'dotted' | 'double' | 'grooved' | 'thin' | 'solid' | 'dashed' | 'pulsing' = 'minimalist') => {
+    const marginStyle = `margin: ${qrPrintMargin}px;`;
+    if (!borderEnabled) return marginStyle;
+    
+    let radius = '12px';
+    let thickness = '1.5px';
+    let shadow = '';
+    let borderType = 'solid';
+
+    if (preset === 'none') {
+      return `border: none; padding: ${qrPrintPadding + qrInnerPadding}px; ${marginStyle} background: white; ${shadow}`;
+    } else if (preset === 'rounded') {
+      switch (borderWidth) {
+        case 'medium':
+          radius = '28px';
+          thickness = '3.5px';
+          break;
+        case 'thick':
+          radius = '36px';
+          thickness = '6px';
+          break;
+        case 'thin':
+        default:
+          radius = '20px';
+          thickness = '1.5px';
+          break;
+      }
+    } else if (preset === 'shadowed') {
+      switch (borderWidth) {
+        case 'medium':
+          radius = '12px';
+          thickness = '3.5px';
+          shadow = 'box-shadow: 0 10px 15px -3px rgba(0,0,0,0.1), 0 4px 6px -2px rgba(0,0,0,0.05);';
+          break;
+        case 'thick':
+          radius = '16px';
+          thickness = '6px';
+          shadow = 'box-shadow: 0 20px 25px -5px rgba(0,0,0,0.1), 0 10px 10px -5px rgba(0,0,0,0.04);';
+          break;
+        case 'thin':
+        default:
+          radius = '8px';
+          thickness = '1.5px';
+          shadow = 'box-shadow: 0 4px 6px -1px rgba(0,0,0,0.1), 0 2px 4px -1px rgba(0,0,0,0.06);';
+          break;
+      }
+    } else if (preset === 'dotted') {
+      borderType = 'dashed';
+      switch (borderWidth) {
+        case 'medium':
+          radius = '12px';
+          thickness = '3.5px';
+          break;
+        case 'thick':
+          radius = '16px';
+          thickness = '6px';
+          break;
+        case 'thin':
+        default:
+          radius = '8px';
+          thickness = '1.5px';
+          break;
+      }
+    } else if (preset === 'dashed') {
+      borderType = 'dashed';
+      switch (borderWidth) {
+        case 'medium':
+          radius = '12px';
+          thickness = '3.5px';
+          break;
+        case 'thick':
+          radius = '16px';
+          thickness = '6px';
+          break;
+        case 'thin':
+        default:
+          radius = '8px';
+          thickness = '1.5px';
+          break;
+      }
+    } else if (preset === 'double') {
+      borderType = 'double';
+      switch (borderWidth) {
+        case 'medium':
+          radius = '12px';
+          thickness = '5px';
+          break;
+        case 'thick':
+          radius = '16px';
+          thickness = '8px';
+          break;
+        case 'thin':
+        default:
+          radius = '8px';
+          thickness = '3px';
+          break;
+      }
+    } else if (preset === 'grooved') {
+      borderType = 'groove';
+      switch (borderWidth) {
+        case 'medium':
+          radius = '12px';
+          thickness = '4.5px';
+          break;
+        case 'thick':
+          radius = '16px';
+          thickness = '7px';
+          break;
+        case 'thin':
+        default:
+          radius = '8px';
+          thickness = '3px';
+          break;
+      }
+    } else if (preset === 'thin') {
+      radius = '6px';
+      thickness = '1px';
+    } else if (preset === 'solid') {
+      borderType = 'solid';
+      switch (borderWidth) {
+        case 'medium':
+          radius = '8px';
+          thickness = '3.5px';
+          break;
+        case 'thick':
+          radius = '12px';
+          thickness = '6px';
+          break;
+        case 'thin':
+        default:
+          radius = '4px';
+          thickness = '1.5px';
+          break;
+      }
+    } else if (preset === 'pulsing') {
+      borderType = 'solid';
+      switch (borderWidth) {
+        case 'medium':
+          radius = '12px';
+          thickness = '3.5px';
+          shadow = 'box-shadow: 0 0 15px rgba(20,184,166,0.4);';
+          break;
+        case 'thick':
+          radius = '16px';
+          thickness = '6px';
+          shadow = 'box-shadow: 0 0 25px rgba(20,184,166,0.6);';
+          break;
+        case 'thin':
+        default:
+          radius = '8px';
+          thickness = '1.5px';
+          shadow = 'box-shadow: 0 0 8px rgba(20,184,166,0.3);';
+          break;
+      }
+    } else { // minimalist
+      switch (borderWidth) {
+        case 'medium':
+          radius = '8px';
+          thickness = '3.5px';
+          break;
+        case 'thick':
+          radius = '12px';
+          thickness = '6px';
+          break;
+        case 'thin':
+        default:
+          radius = '4px';
+          thickness = '1.5px';
+          break;
+      }
+    }
+
+    const borderStyle = `${thickness} ${borderType} ${qrPrintBorderColor}`;
+    return `border: ${borderStyle}; border-radius: ${radius}; padding: ${qrPrintPadding + qrInnerPadding}px; ${marginStyle} background: white; ${shadow}`;
+  };
+
+  const getPreviewBorderClasses = (borderEnabled: boolean, borderWidth: 'thin' | 'medium' | 'thick', preset: 'none' | 'minimalist' | 'rounded' | 'shadowed' | 'dotted' | 'double' | 'grooved' | 'thin' | 'solid' | 'dashed' | 'pulsing' = 'minimalist') => {
+    if (!borderEnabled) return 'border border-slate-900';
+    
+    if (preset === 'none') {
+      return 'bg-white rounded-sm';
+    } else if (preset === 'rounded') {
+      switch (borderWidth) {
+        case 'medium':
+          return 'border-[3.5px] border-slate-400 bg-white rounded-3xl';
+        case 'thick':
+          return 'border-[6px] border-slate-500 bg-white rounded-[2rem]';
+        case 'thin':
+        default:
+          return 'border-2 border-slate-300 bg-white rounded-2xl';
+      }
+    } else if (preset === 'shadowed') {
+      switch (borderWidth) {
+        case 'medium':
+          return 'border-[3.5px] border-slate-400 bg-white rounded-lg shadow-lg shadow-slate-400/60';
+        case 'thick':
+          return 'border-[6px] border-slate-500 bg-white rounded-xl shadow-xl shadow-slate-400/80';
+        case 'thin':
+        default:
+          return 'border-2 border-slate-300 bg-white rounded-md shadow-md shadow-slate-400/50';
+      }
+    } else if (preset === 'dotted') {
+      switch (borderWidth) {
+        case 'medium':
+          return 'border-[3.5px] border-dashed border-slate-400 bg-white rounded-lg';
+        case 'thick':
+          return 'border-[6px] border-dashed border-slate-500 bg-white rounded-xl';
+        case 'thin':
+        default:
+          return 'border-2 border-dashed border-slate-300 bg-white rounded-md';
+      }
+    } else if (preset === 'dashed') {
+      switch (borderWidth) {
+        case 'medium':
+          return 'border-[3.5px] border-dashed border-slate-400 bg-white rounded-lg';
+        case 'thick':
+          return 'border-[6px] border-dashed border-slate-500 bg-white rounded-xl';
+        case 'thin':
+        default:
+          return 'border-2 border-dashed border-slate-300 bg-white rounded-md';
+      }
+    } else if (preset === 'double') {
+      switch (borderWidth) {
+        case 'medium':
+          return 'border-[5px] border-double border-slate-400 bg-white rounded-lg';
+        case 'thick':
+          return 'border-[8px] border-double border-slate-500 bg-white rounded-xl';
+        case 'thin':
+        default:
+          return 'border-[3px] border-double border-slate-300 bg-white rounded-md';
+      }
+    } else if (preset === 'grooved') {
+      switch (borderWidth) {
+        case 'medium':
+          return 'border-[4.5px] [border-style:groove] border-slate-400 bg-white rounded-lg';
+        case 'thick':
+          return 'border-[7px] [border-style:groove] border-slate-500 bg-white rounded-xl';
+        case 'thin':
+        default:
+          return 'border-[3px] [border-style:groove] border-slate-300 bg-white rounded-md';
+      }
+    } else if (preset === 'thin') {
+      return 'border border-slate-300 bg-white rounded-md';
+    } else if (preset === 'solid') {
+      switch (borderWidth) {
+        case 'medium':
+          return 'border-[3.5px] border-solid border-slate-400 bg-white rounded-md';
+        case 'thick':
+          return 'border-[6px] border-solid border-slate-500 bg-white rounded-lg';
+        case 'thin':
+        default:
+          return 'border-2 border-slate-300 bg-white rounded-sm';
+      }
+    } else if (preset === 'pulsing') {
+      switch (borderWidth) {
+        case 'medium':
+          return 'border-[3.5px] border-slate-400 bg-white rounded-lg shadow-lg shadow-teal-400/60';
+        case 'thick':
+          return 'border-[6px] border-slate-500 bg-white rounded-xl shadow-xl shadow-teal-400/80';
+        case 'thin':
+        default:
+          return 'border-2 border-slate-300 bg-white rounded-md shadow-md shadow-teal-400/50';
+      }
+    } else { // minimalist
+      switch (borderWidth) {
+        case 'medium':
+          return 'border-[3.5px] border-slate-400 bg-white rounded-md';
+        case 'thick':
+          return 'border-[6px] border-slate-500 bg-white rounded-lg';
+        case 'thin':
+        default:
+          return 'border-2 border-slate-300 bg-white rounded-sm';
+      }
+    }
+  };
 
   // New telemetry metrics input states for contacts
   const [contactFormAlertFrequency, setContactFormAlertFrequency] = useState<number>(0);
@@ -433,6 +928,27 @@ export default function App() {
       return;
     }
 
+    const cleanedPhone = contactFormPhone.replace(/[\s\-()]/g, '');
+    const phoneRegex = /^\+[1-9]\d{6,14}$/;
+    if (!phoneRegex.test(cleanedPhone)) {
+      alert('Invalid phone number format!\n\nStandard international format is required (e.g., +233244111222).\nMust start with a "+" followed by country code and digits (7 to 15 digits total, no symbols or spaces).');
+      addLog('warning', `⚠️ Validation failed: Phone "${contactFormPhone}" is not in standard international format.`);
+      return;
+    }
+
+    let validatedWhatsApp = contactFormWhatsApp.trim();
+    if (validatedWhatsApp) {
+      const cleanedWhatsApp = validatedWhatsApp.replace(/[\s\-()]/g, '');
+      if (!phoneRegex.test(cleanedWhatsApp)) {
+        alert('Invalid WhatsApp number format!\n\nMust be in standard international format starting with "+" (e.g., +233244111222).');
+        addLog('warning', `⚠️ Validation failed: WhatsApp "${validatedWhatsApp}" is not in standard international format.`);
+        return;
+      }
+      validatedWhatsApp = cleanedWhatsApp;
+    } else {
+      validatedWhatsApp = cleanedPhone;
+    }
+
     const finalGroup = contactFormGroup === '__CUSTOM__'
       ? (customGroupInput.trim() || 'Other')
       : contactFormGroup;
@@ -450,9 +966,9 @@ export default function App() {
       setContacts(prev => prev.map(c => c.id === editingContact.id ? {
         ...c,
         name: contactFormName.trim(),
-        phone: contactFormPhone.trim(),
+        phone: cleanedPhone,
         email: contactFormEmail.trim(),
-        whatsApp: contactFormWhatsApp.trim() || contactFormPhone.trim(),
+        whatsApp: validatedWhatsApp,
         group: finalGroup,
         quickAction: contactFormQuickAction,
         profilePhoto: contactFormProfilePhoto,
@@ -467,9 +983,9 @@ export default function App() {
       const newContactItem: Contact = {
         id: newId,
         name: contactFormName.trim(),
-        phone: contactFormPhone.trim(),
+        phone: cleanedPhone,
         email: contactFormEmail.trim() || 'covert@rescueops.net',
-        whatsApp: contactFormWhatsApp.trim() || contactFormPhone.trim(),
+        whatsApp: validatedWhatsApp,
         group: finalGroup,
         quickAction: contactFormQuickAction,
         profilePhoto: contactFormProfilePhoto,
@@ -478,7 +994,7 @@ export default function App() {
         tags: contactFormTags
       };
       setContacts(prev => [...prev, newContactItem]);
-      addLog('success', `👤 Registered new emergency responder: "${contactFormName}" (${contactFormPhone}) under group "${finalGroup}" with quick action: ${getQuickActionLabel(contactFormQuickAction)}`);
+      addLog('success', `👤 Registered new emergency responder: "${contactFormName}" (${cleanedPhone}) under group "${finalGroup}" with quick action: ${getQuickActionLabel(contactFormQuickAction)}`);
     }
 
     setIsContactModalOpen(false);
@@ -587,6 +1103,249 @@ export default function App() {
     document.body.removeChild(link);
 
     addLog('success', `💾 Exported data for ${selectedContacts.length} selected contacts as JSON: "${filename}"`);
+  };
+
+  const makeQrTransparent = (base64Png: string, bgColorHex: string, bgOpacity: number = 0): Promise<string> => {
+    return new Promise((resolve) => {
+      const img = new Image();
+      img.src = base64Png;
+      img.onload = () => {
+        const canvas = document.createElement('canvas');
+        canvas.width = img.width;
+        canvas.height = img.height;
+        const ctx = canvas.getContext('2d');
+        if (!ctx) {
+          resolve(base64Png);
+          return;
+        }
+        ctx.drawImage(img, 0, 0);
+        const imgData = ctx.getImageData(0, 0, canvas.width, canvas.height);
+        const data = imgData.data;
+        
+        const hex = bgColorHex.replace('#', '').toLowerCase();
+        const bgR = parseInt(hex.substring(0, 2), 16);
+        const bgG = parseInt(hex.substring(2, 4), 16);
+        const bgB = parseInt(hex.substring(4, 6), 16);
+        
+        const tolerance = 25;
+        
+        for (let i = 0; i < data.length; i += 4) {
+          const r = data[i];
+          const g = data[i+1];
+          const b = data[i+2];
+          const a = data[i+3];
+          
+          if (a > 0) {
+            const diffR = Math.abs(r - bgR);
+            const diffG = Math.abs(g - bgG);
+            const diffB = Math.abs(b - bgB);
+            
+            if (diffR <= tolerance && diffG <= tolerance && diffB <= tolerance) {
+              data[i+3] = Math.round((bgOpacity / 100) * 255);
+            }
+          }
+        }
+        ctx.putImageData(imgData, 0, 0);
+        resolve(canvas.toDataURL('image/png'));
+      };
+      img.onerror = () => {
+        resolve(base64Png);
+      };
+    });
+  };
+
+  const handleShareQR = async (contact: Contact, fg: string = qrFgColor, bg: string = qrBgColor, makeTransparent: boolean = qrBgTransparent, opacity: number = qrBgOpacity) => {
+    setIsGeneratingQr(true);
+    setQrError(false);
+    addLog('info', `📡 Encoding vCard details for "${contact.name}" into QR compilation stream...`);
+    try {
+      const vcardText = `BEGIN:VCARD\nVERSION:3.0\nFN:${contact.name}\nTEL:${contact.phone || ''}\nEMAIL:${contact.email || ''}\nEND:VCARD`;
+      const eccMap = ['L', 'M', 'Q', 'H'];
+      const ecc = eccMap[qrPatternDensity - 1] || 'M';
+      const qrUrl = `https://api.qrserver.com/v1/create-qr-code/?size=180x180&color=${fg}&bgcolor=${bg}&ecc=${ecc}&data=${encodeURIComponent(vcardText)}`;
+      
+      const response = await fetch(qrUrl);
+      if (!response.ok) throw new Error('Unsuccessful status response from external QR authority');
+      const blob = await response.blob();
+      
+      const reader = new FileReader();
+      reader.onloadend = async () => {
+        let base64data = reader.result as string;
+        
+        if (makeTransparent || opacity < 100) {
+          try {
+            const targetOpacity = makeTransparent ? 0 : opacity;
+            base64data = await makeQrTransparent(base64data, bg, targetOpacity);
+          } catch (err) {
+            console.error("Failed to apply QR transparency filter: ", err);
+          }
+        }
+        
+        setGeneratedQrDataUrl(base64data);
+        
+        // Save to QR history for the current contact
+        setQrHistory(prev => {
+          const contactHistory = prev[contact.id] || [];
+          const filtered = contactHistory.filter(item => !(item.fg === fg && item.bg === bg));
+          const updated = [{ fg, bg, dataUrl: base64data, timestamp: Date.now() }, ...filtered].slice(0, 5);
+          return {
+            ...prev,
+            [contact.id]: updated
+          };
+        });
+
+        addLog('success', `✨ QR code data URL successfully resolved! Ready for live device scanning.`);
+      };
+      reader.readAsDataURL(blob);
+    } catch (error) {
+      console.error(error);
+      setQrError(true);
+      addLog('alert', `❌ Failed to generate live QR code. Please check your internet connection and click 'Retry'.`);
+    } finally {
+      setIsGeneratingQr(false);
+    }
+  };
+
+  const handleSaveAsPDF = async (contact: Contact) => {
+    try {
+      addLog('info', `⏳ Packaging emergency contact card for "${contact.name}" into a high-quality PDF page...`);
+      
+      let qrDataUrl = generatedQrDataUrl;
+      if (!qrDataUrl) {
+        addLog('info', `📡 QR Code not cached, generating temporary high-contrast QR...`);
+        const vcardText = `BEGIN:VCARD\nVERSION:3.0\nFN:${contact.name}\nTEL:${contact.phone || ''}\nEMAIL:${contact.email || ''}\nEND:VCARD`;
+        const qrUrl = `https://api.qrserver.com/v1/create-qr-code/?size=300x300&color=${qrFgColor}&bgcolor=${qrBgColor}&data=${encodeURIComponent(vcardText)}`;
+        const response = await fetch(qrUrl);
+        const blob = await response.blob();
+        qrDataUrl = await new Promise<string>((resolve, reject) => {
+          const reader = new FileReader();
+          reader.onloadend = () => resolve(reader.result as string);
+          reader.onerror = reject;
+          reader.readAsDataURL(blob);
+        });
+      }
+
+      // Initialize jsPDF
+      const doc = new jsPDF({
+        orientation: 'portrait',
+        unit: 'mm',
+        format: 'a4' // 210mm x 297mm
+      });
+
+      const cardWidth = 130;
+      const cardHeight = 190;
+      const startX = (210 - cardWidth) / 2;
+      const startY = (297 - cardHeight) / 2;
+
+      // Page background
+      doc.setFillColor(15, 23, 42); // slate-900
+      doc.rect(0, 0, 210, 297, 'F');
+
+      // Card container background (Slate-950/Black look)
+      doc.setFillColor(2, 6, 23); // slate-950
+      doc.setDrawColor(245, 158, 11); // Amber-500
+      doc.setLineWidth(0.8);
+      
+      // Draw rounded card container
+      doc.roundedRect(startX, startY, cardWidth, cardHeight, 8, 8, 'FD');
+
+      // Decorative top bar accent
+      doc.setFillColor(245, 158, 11); // Amber-500
+      doc.rect(startX + 10, startY + 12, cardWidth - 20, 2, 'F');
+
+      // Badge: EMERGENCY RESPONDER INFO
+      doc.setFillColor(30, 41, 59); // slate-800
+      doc.roundedRect(startX + (cardWidth - 56) / 2, startY + 18, 56, 8, 2, 2, 'F');
+      
+      doc.setTextColor(245, 158, 11); // Amber-500
+      doc.setFont('Helvetica', 'bold');
+      doc.setFontSize(8);
+      doc.text('EMERGENCY RESPONDER INFO', startX + cardWidth / 2, startY + 23, { align: 'center' });
+
+      // Title: Contact Name
+      doc.setTextColor(255, 255, 255); // White
+      doc.setFont('Helvetica', 'bold');
+      
+      let nameFontSize = 18;
+      if (contact.name.length > 20) nameFontSize = 14;
+      if (contact.name.length > 28) nameFontSize = 11;
+      doc.setFontSize(nameFontSize);
+      doc.text(contact.name.toUpperCase(), startX + cardWidth / 2, startY + 38, { align: 'center' });
+
+      // Subtitle: Secure Device QR Link
+      doc.setTextColor(148, 163, 184); // slate-400
+      doc.setFont('Courier', 'bold');
+      doc.setFontSize(8);
+      doc.text('SECURE DISPATCH DATA PORT', startX + cardWidth / 2, startY + 45, { align: 'center' });
+
+      // Details block: Phone / Email
+      doc.setTextColor(226, 232, 240); // slate-200
+      doc.setFont('Helvetica', 'normal');
+      doc.setFontSize(9.5);
+      
+      const phoneText = contact.phone ? `PHONE: ${contact.phone}` : 'PHONE: N/A';
+      const emailText = contact.email ? `EMAIL: ${contact.email.toUpperCase()}` : 'EMAIL: N/A';
+      
+      doc.text(phoneText, startX + cardWidth / 2, startY + 56, { align: 'center' });
+      doc.text(emailText, startX + cardWidth / 2, startY + 62, { align: 'center' });
+
+      // Border or background for the QR Code inside the card
+      const qrSize = 65;
+      const qrX = startX + (cardWidth - qrSize) / 2;
+      const qrY = startY + 75;
+
+      doc.setFillColor(15, 23, 42); // slate-900 background for QR
+      doc.setDrawColor(30, 41, 59); // slate-800
+      doc.setLineWidth(0.5);
+      doc.roundedRect(qrX - 5, qrY - 5, qrSize + 10, qrSize + 10, 4, 4, 'FD');
+
+      // Draw QR Code Image
+      doc.addImage(qrDataUrl, 'PNG', qrX, qrY, qrSize, qrSize);
+
+      // Accent Corners for the QR in PDF
+      doc.setDrawColor(20, 184, 166); // Teal-500
+      doc.setLineWidth(0.6);
+      const padding = 3;
+      const cL = 4; // corner length
+      // top-left
+      doc.line(qrX - padding, qrY - padding, qrX - padding + cL, qrY - padding);
+      doc.line(qrX - padding, qrY - padding, qrX - padding, qrY - padding + cL);
+      // top-right
+      doc.line(qrX + qrSize + padding, qrY - padding, qrX + qrSize + padding - cL, qrY - padding);
+      doc.line(qrX + qrSize + padding, qrY - padding, qrX + qrSize + padding, qrY - padding + cL);
+      // bottom-left
+      doc.line(qrX - padding, qrY + qrSize + padding, qrX - padding + cL, qrY + qrSize + padding);
+      doc.line(qrX - padding, qrY + qrSize + padding, qrX - padding, qrY + qrSize + padding - cL);
+      // bottom-right
+      doc.line(qrX + qrSize + padding, qrY + qrSize + padding, qrX + qrSize + padding - cL, qrY + qrSize + padding);
+      doc.line(qrX + qrSize + padding, qrY + qrSize + padding, qrX + qrSize + padding, qrY + qrSize + padding - cL);
+
+      // Footer disclaimer / scanner instruction
+      doc.setTextColor(148, 163, 184); // slate-400
+      doc.setFont('Helvetica', 'bold');
+      doc.setFontSize(7.5);
+      doc.text('SCAN WITH SMARTPHONE CAMERA TO SAVE CONTACT', startX + cardWidth / 2, startY + 158, { align: 'center' });
+
+      doc.setTextColor(100, 116, 139); // slate-500
+      doc.setFont('Helvetica', 'oblique');
+      doc.setFontSize(7);
+      doc.text('This QR Card encodes safe vCard metadata compiled by Nana SOS.', startX + cardWidth / 2, startY + 165, { align: 'center' });
+      doc.text('Keep this printed or digital PDF handy for emergency backup.', startX + cardWidth / 2, startY + 170, { align: 'center' });
+
+      // Watermark
+      doc.setTextColor(245, 158, 11); // Amber-500
+      doc.setFont('Courier', 'bold');
+      doc.setFontSize(7.5);
+      doc.text('★ NANA SOS SECURE NETWORK ★', startX + cardWidth / 2, startY + 180, { align: 'center' });
+
+      // Trigger download
+      const filename = `${contact.name.replace(/\s+/g, '_')}_Emergency_Card.pdf`;
+      doc.save(filename);
+      addLog('success', `📄 Downloaded custom PDF Emergency Card: "${filename}"`);
+    } catch (error) {
+      console.error("PDF generation error: ", error);
+      addLog('warning', "⚠️ Could not generate PDF. Please try again or print to PDF.");
+    }
   };
 
   const getQuickActionLabel = (action?: 'location' | 'call' | 'sms' | 'none') => {
@@ -1017,6 +1776,118 @@ export default function App() {
     }, 1000);
     return () => clearInterval(interval);
   }, [shareTimeLeft]);
+
+  useEffect(() => {
+    if (!qrShareContact) {
+      setGeneratedQrDataUrl(null);
+      setQrError(false);
+      setQrOverlayLogo(null);
+      setShowQrOverlay(true);
+      setQrRotation(0);
+      setQrScale(100);
+      setQrHistorySort('recent');
+      setSelectedHistoryItem(null);
+      setQrBgTransparent(false);
+    }
+  }, [qrShareContact]);
+
+  useEffect(() => {
+    if (qrShareContact && generatedQrDataUrl) {
+      const timer = setTimeout(() => {
+        handleShareQR(qrShareContact, qrFgColor, qrBgColor, qrBgTransparent, qrBgOpacity);
+      }, 300);
+      return () => clearTimeout(timer);
+    }
+  }, [qrFgColor, qrBgColor, qrBgTransparent, qrBgOpacity, qrPatternDensity]);
+
+  useEffect(() => {
+    if (qrPreviewMode === 'covert' && qrShareContact && covertCanvasRef.current) {
+      const canvas = covertCanvasRef.current;
+      const ctx = canvas.getContext('2d');
+      if (!ctx) return;
+
+      const width = canvas.width;
+      const height = canvas.height;
+      
+      // Clear with background color or transparent
+      if (qrBgTransparent) {
+        ctx.clearRect(0, 0, width, height);
+      } else {
+        ctx.fillStyle = `#${qrBgColor}`;
+        ctx.fillRect(0, 0, width, height);
+      }
+
+      const vcardText = `BEGIN:VCARD\nVERSION:3.0\nFN:${qrShareContact.name}\nTEL:${qrShareContact.phone || ''}\nEMAIL:${qrShareContact.email || ''}\nEND:VCARD`;
+      
+      // We will parse the text into a simple hash/seed to make the visual pattern deterministic for this contact
+      let seed = 0;
+      for (let i = 0; i < vcardText.length; i++) {
+        seed = (seed + vcardText.charCodeAt(i) * (i + 1)) % 100000;
+      }
+
+      // Simple seeded random helper
+      const seededRandom = () => {
+        const x = Math.sin(seed++) * 10000;
+        return x - Math.floor(x);
+      };
+
+      // Draw structured matrix / visual noise pattern
+      const size = qrPatternDensity === 1 ? 5 : qrPatternDensity === 2 ? 4 : qrPatternDensity === 3 ? 3 : 2; // size of each block, smaller size = higher density
+      // Calculate dynamic thresholds based on noise strength (0 to 100)
+      const saltPepperThreshold = 1.0 - (covertNoiseStrength / 100) * 0.36;
+      const atmosphereThreshold = 1.0 - (covertNoiseStrength / 100) * 0.60;
+
+      for (let x = 0; x < width; x += size) {
+        for (let y = 0; y < height; y += size) {
+          const rand = seededRandom();
+          
+          // Steganography visual layers
+          const charIndex = Math.floor((x + y * width) / (size * 15)) % vcardText.length;
+          const charCode = vcardText.charCodeAt(charIndex);
+          const isSignal = (charCode ^ (x * y)) % 13 === 0;
+
+          if (isSignal && rand > 0.3) {
+            // High contrast FG signal
+            ctx.fillStyle = `#${qrFgColor}`;
+          } else if (rand > saltPepperThreshold) {
+            // Standard salt and pepper noise
+            ctx.fillStyle = `#${qrFgColor}85`; // semi-transparent FG
+          } else if (rand > atmosphereThreshold) {
+            // Subtle variant of the BG color to keep it atmospheric
+            ctx.fillStyle = `#${qrFgColor}18`;
+          } else {
+            // Default BG
+            continue;
+          }
+          ctx.fillRect(x, y, size, size);
+        }
+      }
+
+      // Draw horizontal static noise scanning lines
+      ctx.strokeStyle = `#${qrFgColor}50`;
+      ctx.lineWidth = 1;
+      for (let lineY = 10; lineY < height; lineY += 40) {
+        ctx.beginPath();
+        ctx.moveTo(10, lineY);
+        ctx.lineTo(width - 10, lineY);
+        ctx.stroke();
+      }
+
+      // Horizontal central laser scanline
+      const scanY = 15 + Math.floor(seededRandom() * (height - 30));
+      ctx.strokeStyle = `#${qrFgColor}`;
+      ctx.beginPath();
+      ctx.moveTo(15, scanY);
+      ctx.lineTo(width - 15, scanY);
+      ctx.stroke();
+
+      // Custom encryption labels/corners in the corner index
+      ctx.fillStyle = `#${qrFgColor}`;
+      ctx.font = '6px monospace';
+      ctx.fillText('COVERT SECURITY STASHED', 8, 12);
+      ctx.fillText(`TOKEN_SIG: 0x${Math.abs(seed).toString(16).toUpperCase().substring(0, 8)}`, 8, height - 8);
+    }
+  }, [qrPreviewMode, qrShareContact, qrFgColor, qrBgColor, generatedQrDataUrl, covertNoiseStrength, qrPatternDensity]);
 
   const handleGenerateLiveShare = () => {
     if (liveShareUrl) return liveShareUrl;
@@ -1963,6 +2834,98 @@ export default function App() {
                 </div>
               </div>
 
+              {/* 🎬 AI Video Guide Assistant Section */}
+              <div className="bg-slate-950 p-3.5 rounded-xl border border-slate-800 space-y-3 shadow-inner">
+                <div className="flex items-center justify-between">
+                  <div className="flex items-center gap-1.5 text-amber-500 font-display">
+                    <Tv className="w-4 h-4 text-amber-500 animate-[pulse_2s_infinite]" />
+                    <span className="text-[10px] font-black uppercase tracking-wider">AI Video Guide</span>
+                  </div>
+                  <div className="flex items-center gap-1">
+                    <span className="text-[7.5px] font-mono text-slate-500 uppercase font-black">Sync</span>
+                    <button
+                      onClick={() => {
+                        setAutoSyncVideoGuide(!autoSyncVideoGuide);
+                        addLog('info', `🎬 [AI Guide] Screen auto-synchronization ${!autoSyncVideoGuide ? 'ENABLED' : 'DISABLED'}`);
+                      }}
+                      className={`w-7 h-3.5 rounded-full relative flex items-center px-0.5 transition-all cursor-pointer ${autoSyncVideoGuide ? 'bg-amber-600' : 'bg-slate-850'}`}
+                      title="Toggle screen auto-sync"
+                    >
+                      <div className={`w-2.5 h-2.5 bg-white rounded-full shadow transition-all ${autoSyncVideoGuide ? 'translate-x-3.5' : 'translate-x-0'}`} />
+                    </button>
+                  </div>
+                </div>
+
+                {/* YouTube Video Player IFrame Wrapper with embedded controller setup */}
+                <div className="relative aspect-video w-full bg-slate-950 rounded-lg overflow-hidden border border-slate-850 group/player shadow-md">
+                  <iframe
+                    ref={ytPlayerRef}
+                    src={`https://www.youtube.com/embed/${currentVideoId}?enablejsapi=1&origin=${window.location.origin}`}
+                    className="w-full h-full absolute inset-0 border-0"
+                    allow="autoplay; encrypted-media"
+                    allowFullScreen
+                    title="Nana SOS AI Video Walkthrough"
+                  />
+                </div>
+
+                {/* Video metadata & Controls */}
+                <div className="space-y-2">
+                  <div className="flex items-center justify-between gap-1">
+                    <span className="text-[9.5px] font-black text-slate-200 truncate leading-tight font-mono block max-w-[130px]" title={VIDEO_GUIDES.find(g => g.id === currentVideoId)?.title}>
+                      {VIDEO_GUIDES.find(g => g.id === currentVideoId)?.title || 'App Video Walkthrough'}
+                    </span>
+                    <button
+                      onClick={toggleVideoGuide}
+                      className={`text-[8.5px] font-black uppercase tracking-wider px-2 py-0.5 rounded flex items-center gap-1 border transition-all cursor-pointer active:scale-95 ${
+                        videoIsPlaying 
+                          ? 'bg-amber-500 text-slate-950 border-amber-600 animate-pulse' 
+                          : 'bg-slate-900 hover:bg-slate-850 text-slate-300 border-slate-800'
+                      }`}
+                    >
+                      {videoIsPlaying ? (
+                        <>
+                          <Pause className="w-2.5 h-2.5 fill-current" />
+                          <span>Pause</span>
+                        </>
+                      ) : (
+                        <>
+                          <Play className="w-2.5 h-2.5 fill-current" />
+                          <span>Play</span>
+                        </>
+                      )}
+                    </button>
+                  </div>
+                  <p className="text-[8.5px] text-slate-400 font-medium leading-normal bg-slate-900/40 p-1.5 rounded border border-slate-900">
+                    {VIDEO_GUIDES.find(g => g.id === currentVideoId)?.description}
+                  </p>
+
+                  {/* Manual Select Guide dropdown */}
+                  <div className="pt-1 border-t border-slate-900">
+                    <label className="text-[7.5px] font-mono font-black text-slate-500 uppercase block mb-1">Manual Guide Selector</label>
+                    <select
+                      value={currentVideoId}
+                      onChange={(e) => {
+                        const nextId = e.target.value;
+                        setCurrentVideoId(nextId);
+                        // Switch matching screen to synchronize application view!
+                        const matchedGuide = VIDEO_GUIDES.find(g => g.id === nextId);
+                        if (matchedGuide) {
+                          setCurrentScreen(matchedGuide.screen);
+                          addLog('info', `🎬 [AI Guide Selector] Manual selection: Load video & navigate to ${matchedGuide.screen}`);
+                        }
+                      }}
+                      className="w-full bg-slate-900 border border-slate-800 text-slate-300 font-mono text-[8px] rounded px-1.5 py-1 outline-none focus:border-amber-500/50 cursor-pointer"
+                    >
+                      {VIDEO_GUIDES.map((g) => (
+                        <option key={g.id} value={g.id}>
+                          {g.title}
+                        </option>
+                      ))}
+                    </select>
+                  </div>
+                </div>
+              </div>
+
               <div className="space-y-3">
                 <h3 className="text-xs font-black text-slate-500 uppercase tracking-widest font-display">Quick Setup</h3>
                 <button
@@ -2439,6 +3402,42 @@ export default function App() {
                     </select>
                   </div>
                   <span className="text-[9px] font-bold text-slate-500 uppercase tracking-widest bg-slate-900 border border-slate-850 px-1.5 py-0.5 rounded">Nana SOS v4.4</span>
+                </div>
+
+                {/* AI Generated Walkthrough Header Link/Controller inside the device interface */}
+                <div className="bg-slate-900 border-b border-slate-850 px-4 py-2 flex items-center justify-between shrink-0 select-none">
+                  <div className="flex items-center gap-1.5 min-w-0">
+                    <span className="relative flex h-2 w-2">
+                      <span className={`animate-ping absolute inline-flex h-full w-full rounded-full opacity-75 ${videoIsPlaying ? 'bg-red-500' : 'bg-amber-500'}`}></span>
+                      <span className={`relative inline-flex rounded-full h-2 w-2 ${videoIsPlaying ? 'bg-red-500' : 'bg-amber-500'}`}></span>
+                    </span>
+                    <div className="flex flex-col min-w-0">
+                      <span className="text-[7px] font-mono text-slate-500 uppercase leading-none tracking-widest font-black">AI GUIDE</span>
+                      <span className="text-[9.5px] font-black text-amber-500 truncate leading-tight font-mono">
+                        {VIDEO_GUIDES.find(g => g.id === currentVideoId)?.title || 'Guide Walkthrough'}
+                      </span>
+                    </div>
+                  </div>
+                  <button
+                    onClick={toggleVideoGuide}
+                    className={`flex items-center gap-1 px-2.5 py-1 rounded border text-[8px] font-black uppercase tracking-wider transition-all cursor-pointer select-none active:scale-95 ${
+                      videoIsPlaying
+                        ? 'bg-amber-500 text-slate-950 border-amber-600 animate-pulse'
+                        : 'bg-slate-950 hover:bg-slate-850 border-slate-800 text-amber-500'
+                    }`}
+                  >
+                    {videoIsPlaying ? (
+                      <>
+                        <Pause className="w-2.5 h-2.5 fill-current" />
+                        <span>Pause</span>
+                      </>
+                    ) : (
+                      <>
+                        <Play className="w-2.5 h-2.5 fill-current" />
+                        <span>Play Video</span>
+                      </>
+                    )}
+                  </button>
                 </div>
 
                 {/* EMULATOR SCREEN INNER CONTENT */}
@@ -5256,8 +6255,21 @@ export default function App() {
                               value={contactFormPhone}
                               onChange={(e) => setContactFormPhone(e.target.value)}
                               placeholder="e.g. +233244111222"
-                              className="w-full bg-slate-950 border border-slate-800 rounded-lg p-2 text-white font-mono text-[10px] focus:border-teal-500 focus:outline-none"
+                              className={`w-full bg-slate-950 border rounded-lg p-2 text-white font-mono text-[10px] focus:outline-none transition-all ${
+                                contactFormPhone.length === 0
+                                  ? 'border-slate-800 focus:border-teal-500'
+                                  : isContactFormPhoneValid
+                                  ? 'border-emerald-600 focus:border-emerald-500 text-emerald-100'
+                                  : 'border-rose-600 focus:border-rose-500 text-rose-100'
+                              }`}
                             />
+                            {contactFormPhone.length === 0 ? (
+                              <p className="text-[6px] text-zinc-400 font-mono mt-0.5">Required Format: +[CountryCode][Digits] (e.g., +14155552671)</p>
+                            ) : isContactFormPhoneValid ? (
+                              <p className="text-[6px] text-emerald-400 font-mono mt-0.5 flex items-center gap-1"><span>✓</span> Valid international format.</p>
+                            ) : (
+                              <p className="text-[6px] text-rose-400 font-mono mt-0.5 flex items-center gap-1"><span>✗</span> Invalid format. Must start with "+" and have 7-15 digits.</p>
+                            )}
                           </div>
 
                           <div>
@@ -5278,8 +6290,21 @@ export default function App() {
                               value={contactFormWhatsApp}
                               onChange={(e) => setContactFormWhatsApp(e.target.value)}
                               placeholder="e.g. Same as Phone"
-                              className="w-full bg-slate-950 border border-slate-800 rounded-lg p-2 text-white font-mono text-[10px] focus:border-teal-500 focus:outline-none"
+                              className={`w-full bg-slate-950 border rounded-lg p-2 text-white font-mono text-[10px] focus:outline-none transition-all ${
+                                contactFormWhatsApp.trim().length === 0
+                                  ? 'border-slate-800 focus:border-teal-500'
+                                  : isContactFormWhatsAppValid
+                                  ? 'border-emerald-600 focus:border-emerald-500 text-emerald-100'
+                                  : 'border-rose-600 focus:border-rose-500 text-rose-100'
+                              }`}
                             />
+                            {contactFormWhatsApp.trim().length === 0 ? (
+                              <p className="text-[6px] text-zinc-500 font-mono mt-0.5">Optional Format: Same international style with leading "+" if specified.</p>
+                            ) : isContactFormWhatsAppValid ? (
+                              <p className="text-[6px] text-emerald-400 font-mono mt-0.5 flex items-center gap-1"><span>✓</span> Valid international format.</p>
+                            ) : (
+                              <p className="text-[6px] text-rose-400 font-mono mt-0.5 flex items-center gap-1"><span>✗</span> Invalid format. Must start with "+" and have 7-15 digits total.</p>
+                            )}
                           </div>
 
                           <div>
@@ -5531,8 +6556,12 @@ export default function App() {
                   )}
 
                   {qrShareContact && (
-                    <div id="contact-qr-share-modal" className="absolute inset-0 bg-slate-950/95 backdrop-blur-md flex items-center justify-center p-4 z-55 animate-[fadeIn_0.12s_ease-out]">
-                      <div className="bg-slate-900 border border-amber-500/30 p-5 rounded-2xl w-full max-w-[280px] shadow-2xl relative space-y-4 text-left">
+                    <div
+                      id="contact-qr-share-modal"
+                      className="absolute inset-0 bg-slate-950/95 backdrop-blur-md flex items-center justify-center p-4 z-55 animate-[fadeIn_0.12s_ease-out]"
+                      style={{ '--qr-border-width': `${qrBorderWidthSlider}px`, '--qr-border-color': qrBorderColorCustom } as React.CSSProperties}
+                    >
+                      <div className="bg-slate-900 border border-amber-500/30 p-5 rounded-2xl w-full max-w-[280px] shadow-2xl relative space-y-4 text-left max-h-[95vh] overflow-y-auto scrollbar-none">
                         <div className="flex items-center justify-between border-b border-slate-800/85 pb-2.5">
                           <div className="flex items-center gap-2 text-amber-500">
                             <QrCode className="w-5 h-5 text-amber-500 shrink-0" />
@@ -5572,27 +6601,1395 @@ export default function App() {
                             </div>
                           </div>
 
+                          {/* QR Theme/Color Customizer */}
+                          <div className="bg-slate-950/60 p-2.5 rounded-xl border border-slate-800/60 space-y-3">
+                            {/* Saved Palettes (Emergency-Appropriate) */}
+                            <div className="bg-slate-950 p-2 rounded-xl border border-amber-500/20 space-y-2">
+                              <div className="flex items-center justify-between">
+                                <div className="flex items-center gap-1">
+                                  <ShieldCheck className="w-3 h-3 text-amber-500 shrink-0" />
+                                  <span className="text-[7.5px] font-mono text-amber-400 uppercase tracking-wider font-extrabold">Saved Palettes (Emergency-Appropriate)</span>
+                                </div>
+                                <span className="text-[5px] bg-amber-500/10 text-amber-400 border border-amber-500/20 px-1 py-0.5 rounded font-mono font-black uppercase">High-Contrast</span>
+                              </div>
+
+                              {/* Interactive Cycling and Info Card */}
+                              <div className="bg-slate-900/60 p-1.5 rounded-lg border border-slate-800/60 flex items-center justify-between gap-1.5">
+                                <button
+                                  type="button"
+                                  onClick={() => {
+                                    const nextIdx = currentEmergencyPaletteIndex <= 0 ? EMERGENCY_PALETTES.length - 1 : currentEmergencyPaletteIndex - 1;
+                                    const pal = EMERGENCY_PALETTES[nextIdx];
+                                    setQrFgColor(pal.fg);
+                                    setQrBgColor(pal.bg);
+                                    setQrBgTransparent(false);
+                                    setCurrentEmergencyPaletteIndex(nextIdx);
+                                    addLog('success', `🚨 Applied emergency palette: ${pal.label}`);
+                                  }}
+                                  className="w-4.5 h-6 bg-slate-950 hover:bg-slate-850 rounded border border-slate-800 flex items-center justify-center text-zinc-400 hover:text-white transition-colors cursor-pointer select-none font-bold text-[7px]"
+                                  title="Previous Emergency Palette"
+                                >
+                                  &larr;
+                                </button>
+
+                                <div className="flex-1 text-center min-w-0">
+                                  <div className="text-[7px] font-mono text-zinc-300 font-bold leading-tight truncate">
+                                    {currentEmergencyPaletteIndex >= 0 ? EMERGENCY_PALETTES[currentEmergencyPaletteIndex].label : "Select or cycle emergency palette"}
+                                  </div>
+                                  <div className="text-[5px] font-mono text-zinc-500 leading-normal line-clamp-1">
+                                    {currentEmergencyPaletteIndex >= 0 ? EMERGENCY_PALETTES[currentEmergencyPaletteIndex].desc : "Curated for high visibility & emergency scenarios"}
+                                  </div>
+                                </div>
+
+                                <button
+                                  type="button"
+                                  onClick={() => {
+                                    const nextIdx = currentEmergencyPaletteIndex >= EMERGENCY_PALETTES.length - 1 ? 0 : currentEmergencyPaletteIndex + 1;
+                                    const pal = EMERGENCY_PALETTES[nextIdx];
+                                    setQrFgColor(pal.fg);
+                                    setQrBgColor(pal.bg);
+                                    setQrBgTransparent(false);
+                                    setCurrentEmergencyPaletteIndex(nextIdx);
+                                    addLog('success', `🚨 Applied emergency palette: ${pal.label}`);
+                                  }}
+                                  className="w-4.5 h-6 bg-slate-950 hover:bg-slate-850 rounded border border-slate-800 flex items-center justify-center text-zinc-400 hover:text-white transition-colors cursor-pointer select-none font-bold text-[7px]"
+                                  title="Next Emergency Palette"
+                                >
+                                  &rarr;
+                                </button>
+                              </div>
+
+                              {/* Grid of Curated Emergency Palettes */}
+                              <div className="grid grid-cols-4 gap-1">
+                                {EMERGENCY_PALETTES.map((pal, idx) => {
+                                  const active = qrFgColor.toLowerCase() === pal.fg.toLowerCase() && qrBgColor.toLowerCase() === pal.bg.toLowerCase();
+                                  return (
+                                    <button
+                                      key={pal.name}
+                                      type="button"
+                                      onClick={() => {
+                                        setQrFgColor(pal.fg);
+                                        setQrBgColor(pal.bg);
+                                        setQrBgTransparent(false);
+                                        setCurrentEmergencyPaletteIndex(idx);
+                                        addLog('success', `🚨 Applied emergency high-contrast palette: ${pal.label}`);
+                                      }}
+                                      className={`h-7 rounded-lg border text-[5px] font-mono font-black transition-all flex flex-col justify-center items-center relative overflow-hidden select-none cursor-pointer p-0.5 ${
+                                        active 
+                                          ? 'border-amber-500 scale-102 shadow-[0_0_8px_rgba(245,158,11,0.35)] text-white font-bold' 
+                                          : 'border-slate-850 hover:border-slate-800 text-zinc-450 hover:text-zinc-200'
+                                      }`}
+                                      style={{ background: `#${pal.bg}` }}
+                                      title={pal.desc}
+                                    >
+                                      <span style={{ color: `#${pal.fg}` }} className="text-[7.5px] leading-none font-black">■</span>
+                                      <span className="scale-[0.8] mb-0.5 truncate max-w-full px-0.5" style={{ color: active ? '#ffffff' : `#${pal.fg}` }}>{pal.name}</span>
+                                    </button>
+                                  );
+                                })}
+                              </div>
+
+                              {/* Alert Banner explaining that custom picker is overridden */}
+                              {currentEmergencyPaletteIndex >= 0 && qrFgColor.toLowerCase() === EMERGENCY_PALETTES[currentEmergencyPaletteIndex].fg.toLowerCase() && qrBgColor.toLowerCase() === EMERGENCY_PALETTES[currentEmergencyPaletteIndex].bg.toLowerCase() && (
+                                <div className="text-[5.5px] font-mono text-amber-500 bg-amber-500/10 border border-amber-500/20 px-1.5 py-0.5 rounded flex items-center justify-between animate-[fadeIn_0.1s_ease-out]">
+                                  <span>⚡ Emergency palette active. Pickers overridden.</span>
+                                  <button
+                                    type="button"
+                                    onClick={() => setCurrentEmergencyPaletteIndex(-1)}
+                                    className="text-zinc-400 hover:text-white uppercase font-black text-[5px] cursor-pointer"
+                                    title="Unlock Pickers"
+                                  >
+                                    Unlock
+                                  </button>
+                                </div>
+                              )}
+                            </div>
+
+                            <div className="flex items-center justify-between pt-1 border-t border-slate-900/60">
+                              <span className="text-[7.5px] font-mono text-zinc-400 uppercase tracking-wider font-extrabold">Color Palette Presets</span>
+                              <span className="text-[6px] text-teal-400 font-mono">Custom Preset Panel</span>
+                            </div>
+                            
+                            {/* Preset Theme Grid */}
+                            <div className="grid grid-cols-4 gap-1">
+                              {[
+                                { name: 'Teal', fg: '2dd4bf', bg: '020617', label: 'Cyber Teal' },
+                                { name: 'Amber', fg: 'f59e0b', bg: '020617', label: 'Amber Alert' },
+                                { name: 'Crimson', fg: 'f43f5e', bg: '1a0205', label: 'Crimson SOS' },
+                                { name: 'Volt', fg: 'a3e635', bg: '031705', label: 'Volt Green' },
+                                { name: 'Cobalt', fg: '3b82f6', bg: '020617', label: 'Cold Cobalt' },
+                                { name: 'Neon', fg: 'd946ef', bg: '13021f', label: 'Neon Purple' },
+                                { name: 'Forest', fg: '10b981', bg: '021a10', label: 'Forest Glow' },
+                                { name: 'Classic', fg: '000000', bg: 'ffffff', label: 'Classic Mono' },
+                              ].map((theme) => {
+                                const active = qrFgColor.toLowerCase() === theme.fg.toLowerCase() && qrBgColor.toLowerCase() === theme.bg.toLowerCase();
+                                return (
+                                  <button
+                                    key={theme.name}
+                                    type="button"
+                                    onClick={() => {
+                                      setQrFgColor(theme.fg);
+                                      setQrBgColor(theme.bg);
+                                      addLog('info', `🎨 Switched to theme preset: ${theme.label}`);
+                                    }}
+                                    className={`h-7 rounded-lg border text-[5.5px] font-mono font-black transition-all flex flex-col justify-center items-center relative overflow-hidden select-none cursor-pointer p-0.5 ${
+                                      active 
+                                        ? 'border-amber-500 scale-102 shadow-[0_0_8px_rgba(245,158,11,0.35)] text-white' 
+                                        : 'border-slate-800 hover:border-slate-750 text-zinc-450 hover:text-zinc-200'
+                                    }`}
+                                    style={{ background: `#${theme.bg}` }}
+                                    title={theme.label}
+                                  >
+                                    <span style={{ color: `#${theme.fg}` }} className="text-[7.5px] leading-tight font-black">■</span>
+                                    <span className="scale-[0.8] mb-0.5" style={{ color: active ? '#ffffff' : `#${theme.fg}` }}>{theme.name}</span>
+                                  </button>
+                                );
+                              })}
+                            </div>
+
+                            {/* Custom Color Pickers */}
+                            <div className="flex items-center gap-2 pt-1.5 border-t border-slate-900">
+                              <div className="flex items-center gap-1 flex-1 bg-slate-900/60 p-1 rounded-md border border-slate-800/40">
+                                <input
+                                  type="color"
+                                  value={`#${qrFgColor}`}
+                                  onChange={(e) => {
+                                    const val = e.target.value.replace('#', '');
+                                    setQrFgColor(val);
+                                  }}
+                                  className="w-4 h-3.5 bg-transparent border-0 rounded cursor-pointer shrink-0"
+                                  id="qr-fg-picker"
+                                  title="QR Foreground Color"
+                                />
+                                <label htmlFor="qr-fg-picker" className="text-[6.5px] font-mono text-zinc-400 select-none cursor-pointer">
+                                  FG: <span className="text-zinc-200 font-bold uppercase">#{qrFgColor}</span>
+                                </label>
+                              </div>
+
+                              <div className={`flex items-center gap-1 flex-1 p-1 rounded-md border transition-all ${
+                                qrBgTransparent 
+                                  ? 'bg-slate-900/20 border-slate-900/30 opacity-40 cursor-not-allowed' 
+                                  : 'bg-slate-900/60 p-1 border border-slate-800/40'
+                              }`}>
+                                <input
+                                  type="color"
+                                  value={`#${qrBgColor}`}
+                                  disabled={qrBgTransparent}
+                                  onChange={(e) => {
+                                    const val = e.target.value.replace('#', '');
+                                    setQrBgColor(val);
+                                  }}
+                                  className={`w-4 h-3.5 bg-transparent border-0 rounded shrink-0 ${qrBgTransparent ? 'cursor-not-allowed' : 'cursor-pointer'}`}
+                                  id="qr-bg-picker"
+                                  title="QR Background Color"
+                                />
+                                <label htmlFor="qr-bg-picker" className={`text-[6.5px] font-mono select-none ${qrBgTransparent ? 'text-zinc-600 cursor-not-allowed' : 'text-zinc-440 cursor-pointer'}`}>
+                                  BG: <span className={qrBgTransparent ? 'text-zinc-550' : 'text-zinc-200 font-bold uppercase'}>{qrBgTransparent ? 'TRANS' : `#${qrBgColor}`}</span>
+                                </label>
+                              </div>
+                            </div>
+
+                            {/* Reset Colors Option */}
+                            <div className="pt-1">
+                              <button
+                                type="button"
+                                id="qr-reset-colors-button"
+                                onClick={() => {
+                                  setQrFgColor('2dd4bf');
+                                  setQrBgColor('020617');
+                                  setQrBgTransparent(false);
+                                  setQrBgOpacity(100);
+                                  addLog('info', '🎨 QR colors reset to default (Cyber Teal & Slate Black).');
+                                }}
+                                className="w-full h-5.5 rounded-lg border border-slate-800 bg-slate-900/40 hover:bg-slate-850 text-zinc-400 hover:text-white font-mono text-[6.5px] font-bold uppercase tracking-wider transition-all cursor-pointer flex items-center justify-center gap-1 active:scale-98"
+                              >
+                                <RefreshCw className="w-2 h-2 text-teal-400 animate-[spin_0.5s_ease-out_1]" />
+                                <span>Reset Colors</span>
+                              </button>
+                            </div>
+
+                            {/* Transparent Background Toggle */}
+                            <div className="flex items-center justify-between pt-2 mt-1.5 border-t border-slate-900/60">
+                              <div className="flex flex-col">
+                                <span className="text-[7.5px] font-mono text-zinc-400 select-none uppercase font-extrabold">Transparent BG</span>
+                                <span className="text-[5px] text-zinc-500 font-mono">For placement on documents</span>
+                              </div>
+                              <button
+                                type="button"
+                                id="qr-bg-transparent-toggle"
+                                onClick={() => {
+                                  const nextVal = !qrBgTransparent;
+                                  setQrBgTransparent(nextVal);
+                                  setQrBgOpacity(nextVal ? 0 : 100);
+                                  addLog('info', nextVal ? '🏁 Transparent background enabled' : '🏁 Solid background color enabled');
+                                }}
+                                className={`w-8 h-4.5 rounded-full p-0.5 transition-colors duration-200 focus:outline-none cursor-pointer flex items-center ${
+                                  qrBgTransparent ? 'bg-teal-500 justify-end' : 'bg-slate-950 border border-slate-850 justify-start'
+                                }`}
+                                title="Toggle Transparent Background"
+                              >
+                                <div className="w-3.5 h-3.5 rounded-full bg-white shadow-md transform" />
+                              </button>
+                            </div>
+
+                            {/* Save to History Toggle */}
+                            <div className="flex items-center justify-between pt-2 mt-1.5 border-t border-slate-900/60">
+                              <div className="flex flex-col">
+                                <span className="text-[7.5px] font-mono text-zinc-400 select-none uppercase font-extrabold">Save to History</span>
+                                <span className="text-[5px] text-zinc-500 font-mono">Log custom combinations for quick retrieval</span>
+                              </div>
+                              <button
+                                type="button"
+                                id="qr-save-history-toggle"
+                                onClick={() => {
+                                  const nextVal = !saveToThemeHistory;
+                                  setSaveToThemeHistory(nextVal);
+                                  addLog('info', nextVal ? '💾 Theme history logging enabled' : '💾 Theme history logging disabled');
+                                }}
+                                className={`w-8 h-4.5 rounded-full p-0.5 transition-colors duration-200 focus:outline-none cursor-pointer flex items-center ${
+                                  saveToThemeHistory ? 'bg-amber-500 justify-end' : 'bg-slate-950 border border-slate-850 justify-start'
+                                }`}
+                                title="Toggle Save to History"
+                              >
+                                <div className="w-3.5 h-3.5 rounded-full bg-white shadow-md transform" />
+                              </button>
+                            </div>
+
+                            {/* Recent Themes Section */}
+                            {recentThemes.length > 0 && (
+                              <div className="space-y-1 pt-2 mt-1.5 border-t border-slate-900/60 animate-[fadeIn_0.15s_ease-out]">
+                                <div className="flex items-center justify-between">
+                                  <span className="text-[6.5px] font-mono text-zinc-500 uppercase tracking-wider font-extrabold">Recent Themes</span>
+                                  {recentThemes.length > 3 && (
+                                    <button
+                                      type="button"
+                                      onClick={() => {
+                                        setRecentThemes([]);
+                                        localStorage.removeItem('recentThemes');
+                                        addLog('info', '🧹 Recent themes cleared');
+                                      }}
+                                      className="text-[5px] text-rose-400 hover:text-rose-300 font-mono uppercase cursor-pointer"
+                                    >
+                                      Clear All
+                                    </button>
+                                  )}
+                                </div>
+                                <div className="flex flex-wrap gap-1">
+                                  {recentThemes.map((theme, idx) => {
+                                    const active = qrFgColor.toLowerCase() === theme.fg.toLowerCase() && qrBgColor.toLowerCase() === theme.bg.toLowerCase();
+                                    return (
+                                      <button
+                                        key={`${theme.fg}-${theme.bg}-${idx}`}
+                                        type="button"
+                                        onClick={() => {
+                                          setQrFgColor(theme.fg);
+                                          setQrBgColor(theme.bg);
+                                          setQrBgTransparent(false);
+                                          addLog('info', `🎨 Selected recent combination: FG #${theme.fg.toUpperCase()} / BG #${theme.bg.toUpperCase()}`);
+                                        }}
+                                        className={`h-5 px-1.5 rounded-md border text-[5.5px] font-mono font-bold transition-all flex items-center gap-1 select-none cursor-pointer active:scale-95 ${
+                                          active
+                                            ? 'border-amber-500 bg-amber-500/10 text-white font-extrabold'
+                                            : 'border-slate-850 hover:border-slate-800 text-zinc-450 hover:text-zinc-200'
+                                        }`}
+                                        style={{ background: `#${theme.bg}` }}
+                                        title={`FG: #${theme.fg} / BG: #${theme.bg}`}
+                                      >
+                                        <span className="w-1.5 h-1.5 rounded-full shrink-0" style={{ backgroundColor: `#${theme.fg}` }} />
+                                        <span style={{ color: `#${theme.fg}` }}>#{theme.fg}</span>
+                                      </button>
+                                    );
+                                  })}
+                                </div>
+                              </div>
+                            )}
+                          </div>
+
+                          {/* Logo Overlay Customizer */}
+                          <div className="bg-slate-950/60 p-2.5 rounded-xl border border-slate-800/60 space-y-2">
+                            <div className="flex items-center justify-between">
+                              <span className="text-[7.5px] font-mono text-zinc-400 uppercase tracking-wider font-extrabold flex items-center gap-1">
+                                <span>Logo Overlay</span>
+                              </span>
+                              <span className="text-[6px] text-amber-500 font-mono">Custom Branding</span>
+                            </div>
+
+                            <div className="flex flex-col gap-1.5 pb-0.5">
+                              {/* Selection control */}
+                              <div className="flex items-center gap-1.5">
+                                <label className="flex-1 px-2.5 py-1.5 rounded-lg bg-slate-900 hover:bg-slate-850 border border-slate-800 hover:border-slate-755 font-mono text-[7px] font-bold text-zinc-300 hover:text-white transition-all cursor-pointer flex items-center justify-center gap-1">
+                                  <Upload className="w-3 h-3 shrink-0 text-amber-500" />
+                                  <span>{qrOverlayLogo ? 'Change Emblem' : 'Upload Logo'}</span>
+                                  <input
+                                    type="file"
+                                    accept="image/*"
+                                    onChange={(e) => {
+                                      const file = e.target.files?.[0];
+                                      if (file) {
+                                        const reader = new FileReader();
+                                        reader.onload = (event) => {
+                                          if (event.target?.result) {
+                                            setQrOverlayLogo(event.target.result as string);
+                                            addLog('success', `🧩 Customized QR overlay emblem loaded: ${file.name}`);
+                                          }
+                                        };
+                                        reader.readAsDataURL(file);
+                                      }
+                                    }}
+                                    className="hidden"
+                                    id="qr-overlay-file-picker"
+                                  />
+                                </label>
+
+                                {qrOverlayLogo && (
+                                  <button
+                                    type="button"
+                                    onClick={() => {
+                                      setQrOverlayLogo(null);
+                                      addLog('info', '🧩 Custom QR logo overlay removed.');
+                                    }}
+                                    className="p-1 px-1.5 bg-red-950/30 hover:bg-red-900/55 border border-red-900/40 hover:border-red-500/50 rounded-lg text-red-500 hover:text-red-400 font-mono text-[7px] font-black cursor-pointer transition-all shrink-0 flex items-center justify-center gap-0.5"
+                                    title="Remove Logo Overlay"
+                                  >
+                                    <Trash2 className="w-3 h-3 shrink-0" />
+                                  </button>
+                                )}
+                              </div>
+
+                              {/* Smart quick selections (Presets) for emblem overlay */}
+                              <div className="flex items-center gap-1.5 pt-1.5 border-t border-slate-900 select-none">
+                                <span className="text-[5.5px] font-mono text-zinc-500 select-none uppercase shrink-0">Presets:</span>
+                                <div className="flex flex-wrap items-center gap-1">
+                                  {/* Contact Photo Preset */}
+                                  {qrShareContact?.profilePhoto && (
+                                    <button
+                                      type="button"
+                                      onClick={() => {
+                                        setQrOverlayLogo(qrShareContact.profilePhoto || null);
+                                        addLog('info', `🧩 Set QR logo to ${qrShareContact.name}'s contact avatar`);
+                                      }}
+                                      className={`px-1.5 py-0.5 rounded border text-[5.5px] font-mono transition-all flex items-center gap-0.5 cursor-pointer ${
+                                        qrOverlayLogo === qrShareContact.profilePhoto
+                                          ? 'border-amber-500 bg-amber-500/10 text-amber-500'
+                                          : 'border-slate-800 bg-slate-900 text-zinc-400 hover:text-zinc-200'
+                                      }`}
+                                    >
+                                      <User className="w-2.5 h-2.5" />
+                                      <span>Avatar</span>
+                                    </button>
+                                  )}
+
+                                  {/* Safety Shield Preset */}
+                                  <button
+                                    type="button"
+                                    onClick={() => {
+                                      const shieldSvg = `data:image/svg+xml;utf8,<svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="%232dd4bf" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"><path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"/></svg>`;
+                                      setQrOverlayLogo(shieldSvg);
+                                      addLog('info', '🧩 Set QR logo to Security Shield badge');
+                                    }}
+                                    className={`px-1.5 py-0.5 rounded border text-[5.5px] font-mono transition-all flex items-center gap-0.5 cursor-pointer ${
+                                      qrOverlayLogo?.includes('stroke=%232dd4bf')
+                                        ? 'border-amber-500 bg-amber-500/10 text-amber-500'
+                                        : 'border-slate-800 bg-slate-900 text-zinc-400 hover:text-zinc-200'
+                                    }`}
+                                  >
+                                    <ShieldCheck className="w-2.5 h-2.5 text-teal-400" />
+                                    <span>Shield</span>
+                                  </button>
+
+                                  {/* SOS Danger Preset */}
+                                  <button
+                                    type="button"
+                                    onClick={() => {
+                                      const dangerSvg = `data:image/svg+xml;utf8,<svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="%23f43f5e" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"><path d="m21.73 18-8-14a2 2 0 0 0-3.48 0l-8 14A2 2 0 0 0 4 21h16a2 2 0 0 0 1.73-3Z"/><line x1="12" y1="9" x2="12" y2="13"/><line x1="12" y1="17" x2="12.01" y2="17"/></svg>`;
+                                      setQrOverlayLogo(dangerSvg);
+                                      addLog('info', '🧩 Set QR logo to SOS Alert indicator');
+                                    }}
+                                    className={`px-1.5 py-0.5 rounded border text-[5.5px] font-mono transition-all flex items-center gap-0.5 cursor-pointer ${
+                                      qrOverlayLogo?.includes('stroke=%23f43f5e')
+                                        ? 'border-amber-500 bg-amber-500/10 text-amber-500'
+                                        : 'border-slate-800 bg-slate-900 text-zinc-400 hover:text-zinc-200'
+                                    }`}
+                                  >
+                                    <AlertTriangle className="w-2.5 h-2.5 text-rose-500" />
+                                    <span>SOS</span>
+                                  </button>
+                                </div>
+                              </div>
+
+                              {/* Toggle switch for custom emblem overlay visibility */}
+                              {qrOverlayLogo && (
+                                <div className="flex items-center justify-between pt-2 border-t border-slate-900 select-none">
+                                  <label className="text-[6.5px] font-mono text-zinc-400 cursor-pointer select-none flex items-center gap-1.5 animate-[fadeIn_0.15s_ease-out]" htmlFor="toggle-logo-view">
+                                    <span className={`w-1.5 h-1.5 rounded-full ${showQrOverlay ? 'bg-teal-400 animate-pulse' : 'bg-zinc-600'}`}></span>
+                                    <span>Overlay Preview Active</span>
+                                  </label>
+                                  <div className="flex items-center gap-1.5">
+                                    <span className={`text-[5px] font-mono font-black uppercase transition-colors tracking-wide ${showQrOverlay ? 'text-teal-400' : 'text-zinc-500'}`}>
+                                      {showQrOverlay ? 'showing' : 'hidden'}
+                                    </span>
+                                    <button
+                                      id="toggle-logo-view"
+                                      type="button"
+                                      role="switch"
+                                      aria-checked={showQrOverlay}
+                                      onClick={() => {
+                                        setShowQrOverlay(prev => !prev);
+                                        addLog('info', `🧩 QR code logo overlay is now ${!showQrOverlay ? 'visible' : 'hidden'} to verify scanner readability.`);
+                                      }}
+                                      className={`w-7 h-4 rounded-full p-0.5 transition-colors duration-200 cursor-pointer border ${
+                                        showQrOverlay ? 'bg-teal-500/30 border-teal-500/40' : 'bg-slate-900 border-slate-800'
+                                      }`}
+                                    >
+                                      <div className={`w-2.5 h-2.5 rounded-full bg-white shadow-md transform transition-transform duration-200 ${showQrOverlay ? 'translate-x-3 bg-teal-400' : 'translate-x-0'}`} />
+                                    </button>
+                                  </div>
+                                </div>
+                              )}
+                            </div>
+                          </div>
+
+                          {/* QR Theme History Carousel */}
+                          {qrShareContact && qrHistory[qrShareContact.id] && qrHistory[qrShareContact.id].length > 0 && (() => {
+                            const getThemeCategory = (fgOriginal: string, bgOriginal: string): string => {
+                              const fg = fgOriginal.toLowerCase();
+                              const bg = bgOriginal.toLowerCase();
+                              
+                              if (bg === 'ffffff' || fg === '000000' || bg === 'f8fafc' || bg === 'cbd5e1') {
+                                return 'Classic Light';
+                              }
+                              
+                              if (fg === '2dd4bf' && bg === '020617') return 'Cyber Teal';
+                              if (fg === 'f59e0b' && bg === '020617') return 'Amber Glow';
+                              if (fg === 'f43f5e' && bg === '1a0205') return 'Crimson Dark';
+                              if (fg === 'a3e635' && bg === '031705') return 'Volt Neon';
+                              if (fg === '3b82f6' && bg === '020617') return 'Cobalt Dark';
+                              if (fg === 'd946ef' && bg === '13021f') return 'Neon Orchid';
+                              if (fg === '10b981' && bg === '021a10') return 'Forest Moss';
+                              
+                              const isDarkBg = bg !== 'ffffff' && bg.substring(0, 1) !== 'f';
+                              return isDarkBg ? 'Custom Dark' : 'Custom Light';
+                            };
+
+                            const sortedHistory = [...qrHistory[qrShareContact.id]].sort((a, b) => {
+                              if (qrHistorySort === 'recent') {
+                                return (b.timestamp || 0) - (a.timestamp || 0);
+                              } else {
+                                const catA = getThemeCategory(a.fg, a.bg);
+                                const catB = getThemeCategory(b.fg, b.bg);
+                                return catA.localeCompare(catB);
+                              }
+                            });
+
+                            return (
+                              <div className="bg-slate-950/60 p-2.5 rounded-xl border border-slate-800/60 space-y-2">
+                                <div className="flex items-center justify-between">
+                                  <span className="text-[7.5px] font-mono text-zinc-400 uppercase tracking-wider font-extrabold flex items-center gap-1 select-none">
+                                    <History className="w-2.5 h-2.5 text-zinc-400 shrink-0" />
+                                    <span>Theme History</span>
+                                  </span>
+                                  
+                                  {/* Custom dropdown for ordering / sorting history */}
+                                  <div className="flex items-center gap-1 bg-slate-900 border border-slate-850 px-1 py-0.5 rounded-md">
+                                    <span className="text-[5px] font-mono text-zinc-500 select-none uppercase tracking-wider font-bold">Sort:</span>
+                                    <select
+                                      value={qrHistorySort}
+                                      onChange={(e) => {
+                                        const val = e.target.value as 'recent' | 'theme';
+                                        setQrHistorySort(val);
+                                        addLog('info', `🗂️ Sorted theme history by: ${val === 'recent' ? 'Recent' : 'Theme Type'}`);
+                                      }}
+                                      className="bg-transparent text-zinc-300 text-[6px] font-mono outline-none cursor-pointer pr-1"
+                                    >
+                                      <option value="recent">Recent</option>
+                                      <option value="theme">Theme Type</option>
+                                    </select>
+                                  </div>
+                                </div>
+                                <div className="flex items-center gap-1.5 overflow-x-auto pb-1 scrollbar-none py-0.5">
+                                  {sortedHistory.map((item, idx) => {
+                                    const isActive = qrFgColor.toLowerCase() === item.fg.toLowerCase() && qrBgColor.toLowerCase() === item.bg.toLowerCase();
+                                    const isExpanded = selectedHistoryItem && selectedHistoryItem.fg.toLowerCase() === item.fg.toLowerCase() && selectedHistoryItem.bg.toLowerCase() === item.bg.toLowerCase();
+                                    const themeType = getThemeCategory(item.fg, item.bg);
+                                    return (
+                                      <button
+                                        key={`${item.fg}_${item.bg}_${idx}`}
+                                        type="button"
+                                        onClick={() => {
+                                          setQrFgColor(item.fg);
+                                          setQrBgColor(item.bg);
+                                          setGeneratedQrDataUrl(item.dataUrl);
+                                          setSelectedHistoryItem(item); // Expand metadata on click
+                                          addLog('info', `🎨 Restored custom theme: #${item.fg} on #${item.bg} (${themeType})`);
+                                        }}
+                                        className={`p-1.5 rounded-lg border shrink-0 flex flex-col items-center justify-center gap-1 cursor-pointer transition-all ${
+                                          isExpanded
+                                            ? 'border-teal-500 bg-slate-900 shadow-[0_0_8px_rgba(20,184,166,0.25)] text-white scale-102 font-bold'
+                                            : isActive 
+                                              ? 'border-amber-500 bg-slate-900 shadow-[0_0_8px_rgba(245,158,11,0.25)] text-white scale-102 font-bold' 
+                                              : 'border-slate-850 hover:border-slate-750 text-zinc-450 hover:text-zinc-200'
+                                        }`}
+                                        title={`Restore Theme: FG #${item.fg} / BG #${item.bg} (${themeType})`}
+                                      >
+                                        {/* Color preview circle */}
+                                        <div className="w-5 h-5 rounded-full border border-slate-800/60 flex items-center justify-center relative overflow-hidden shrink-0" style={{ backgroundColor: `#${item.bg}` }}>
+                                          <div className="w-2.5 h-2.5 rounded-full" style={{ backgroundColor: `#${item.fg}` }} />
+                                        </div>
+                                        <div className="flex flex-col items-center">
+                                          <span className="text-[5.5px] font-mono leading-none">#{item.fg}</span>
+                                          <span className="text-[4px] font-mono leading-none text-zinc-500 mt-0.5 scale-[0.9]">{themeType}</span>
+                                        </div>
+                                      </button>
+                                    );
+                                  })}
+                                </div>
+
+                                {/* Metadata details expansion panel */}
+                                {selectedHistoryItem && (
+                                  <div className="mt-2 bg-slate-900 border border-slate-800/80 p-2.5 rounded-lg text-left space-y-1.5 animate-[fadeIn_0.15s_ease-out]">
+                                    <div className="flex items-center justify-between border-b border-slate-800/40 pb-1.5">
+                                      <span className="text-[7px] font-mono text-teal-400 font-extrabold uppercase tracking-wider flex items-center gap-1">
+                                        <Info className="w-2.5 h-2.5 shrink-0" />
+                                        <span>Theme Metadata Details</span>
+                                      </span>
+                                      <button 
+                                        type="button" 
+                                        onClick={() => setSelectedHistoryItem(null)} 
+                                        className="text-[5.5px] font-mono text-zinc-500 hover:text-zinc-300 transition-colors cursor-pointer"
+                                      >
+                                        [Close]
+                                      </button>
+                                    </div>
+                                    <div className="grid grid-cols-2 gap-2 text-[5.5px] font-mono text-zinc-450">
+                                      <div className="space-y-1">
+                                        <div>
+                                          <span className="text-zinc-500 uppercase font-black tracking-wider block text-[4.5px]">Generated Date</span>
+                                          <span className="text-zinc-300 block font-bold text-[6px]">
+                                            {(() => {
+                                              try {
+                                                return new Date(selectedHistoryItem.timestamp || Date.now()).toLocaleDateString(undefined, {
+                                                  year: 'numeric',
+                                                  month: 'short',
+                                                  day: 'numeric'
+                                                });
+                                              } catch (e) {
+                                                return 'Unknown Date';
+                                              }
+                                            })()}
+                                          </span>
+                                        </div>
+                                        <div>
+                                          <span className="text-zinc-500 uppercase font-black tracking-wider block text-[4.5px]">Generated Time</span>
+                                          <span className="text-zinc-300 block font-bold text-[6px]">
+                                            {(() => {
+                                              try {
+                                                return new Date(selectedHistoryItem.timestamp || Date.now()).toLocaleTimeString(undefined, {
+                                                  hour: '2-digit',
+                                                  minute: '2-digit',
+                                                  second: '2-digit'
+                                                });
+                                              } catch (e) {
+                                                return 'Unknown Time';
+                                              }
+                                            })()}
+                                          </span>
+                                        </div>
+                                      </div>
+                                      <div className="space-y-1">
+                                        <div>
+                                          <span className="text-zinc-500 uppercase font-black tracking-wider block text-[4.5px]">Theme Category</span>
+                                          <span className="text-amber-450 block font-bold text-[6px]">
+                                            {getThemeCategory(selectedHistoryItem.fg, selectedHistoryItem.bg)}
+                                          </span>
+                                        </div>
+                                        <div>
+                                          <span className="text-zinc-500 uppercase font-black tracking-wider block text-[4.5px]">Colors Hex Array</span>
+                                          <span className="text-teal-400 block font-black select-all text-[6px]">
+                                            FG: #{selectedHistoryItem.fg.toUpperCase()} / BG: #{selectedHistoryItem.bg.toUpperCase()}
+                                          </span>
+                                        </div>
+                                      </div>
+                                    </div>
+                                  </div>
+                                )}
+                              </div>
+                            );
+                          })()}
+
+                          {/* Preview Mode Selector */}
+                          <div className="bg-slate-950/60 p-2.5 rounded-xl border border-slate-800/60 space-y-2">
+                            <div className="flex items-center justify-between gap-2">
+                              <div className="flex flex-col">
+                                <span className="text-[7.5px] font-mono text-zinc-400 uppercase tracking-wider font-extrabold">Preview Mode</span>
+                                <span className="text-[5px] text-zinc-500 font-mono">Steganographic cover toggle</span>
+                              </div>
+                              <div className="flex items-center bg-slate-900/80 rounded-lg p-0.5 border border-slate-800">
+                                <button
+                                  type="button"
+                                  onClick={() => {
+                                    setQrPreviewMode('standard');
+                                    addLog('info', '👁️ Switched QR scan preview to Standard Mode');
+                                  }}
+                                  className={`px-2 py-0.5 rounded-md text-[6px] font-mono font-black transition-all cursor-pointer ${
+                                    qrPreviewMode === 'standard'
+                                      ? 'bg-amber-500/15 text-amber-400 border border-amber-500/20 shadow-[0_0_8px_rgba(245,158,11,0.15)]'
+                                      : 'text-zinc-500 hover:text-zinc-300 border border-transparent'
+                                  }`}
+                                >
+                                  Standard
+                                </button>
+                                <button
+                                  type="button"
+                                  onClick={() => {
+                                    setQrPreviewMode('covert');
+                                    addLog('warning', '🕵️ Covert visual-noise steganography active.');
+                                  }}
+                                  className={`px-2 py-0.5 rounded-md text-[6px] font-mono font-black transition-all cursor-pointer ${
+                                    qrPreviewMode === 'covert'
+                                      ? 'bg-purple-500/15 text-purple-400 border border-purple-500/20 shadow-[0_0_8px_rgba(168,85,247,0.15)]'
+                                      : 'text-zinc-500 hover:text-zinc-300 border border-transparent'
+                                  }`}
+                                >
+                                  Covert Noise
+                                </button>
+                              </div>
+                            </div>
+
+                            {qrPreviewMode === 'covert' && (
+                              <div className="pt-2 border-t border-slate-900/40 space-y-1.5 animate-[fadeIn_0.15s_ease-out]" id="covert-noise-strength-container">
+                                <div className="flex items-center justify-between text-[6.5px] font-mono">
+                                  <span className="text-zinc-450 uppercase font-black">Noise Strength:</span>
+                                  <span className="text-purple-400 font-black" id="covert-noise-strength-val">{covertNoiseStrength}%</span>
+                                </div>
+                                <input
+                                  type="range"
+                                  id="covert-noise-strength-slider"
+                                  min="0"
+                                  max="100"
+                                  step="5"
+                                  value={covertNoiseStrength}
+                                  onChange={(e) => {
+                                    const val = parseInt(e.target.value, 10);
+                                    setCovertNoiseStrength(val);
+                                    addLog('info', `🕵️ Covert noise strength adjusted to: ${val}%`);
+                                  }}
+                                  className="w-full h-1 bg-slate-950 rounded-lg appearance-none cursor-pointer accent-purple-500"
+                                />
+                                <span className="text-[4.5px] text-zinc-550 block font-mono">Adjusts the density of random steganographic visual noise</span>
+                              </div>
+                            )}
+                          </div>
+
+                          {/* Rotation Control */}
+                          <div className="bg-slate-950/60 p-2.5 rounded-xl border border-slate-800/60 space-y-2">
+                            <div className="flex items-center justify-between">
+                              <div className="flex flex-col">
+                                <span className="text-[7.5px] font-mono text-zinc-400 uppercase tracking-wider font-extrabold flex items-center gap-1">
+                                  <RotateCw className="w-2.5 h-2.5 text-zinc-400 shrink-0" />
+                                  <span>Orientation Rotation</span>
+                                </span>
+                                <span className="text-[5px] text-zinc-500 font-mono">Rotate code by 90° steps</span>
+                              </div>
+                              <span className="text-[6.5px] text-amber-500 font-mono font-bold select-none">{qrRotation}°</span>
+                            </div>
+                            <div className="grid grid-cols-4 gap-1">
+                              {[0, 90, 180, 270].map((deg) => (
+                                <button
+                                  key={deg}
+                                  type="button"
+                                  onClick={() => {
+                                    setQrRotation(deg);
+                                    addLog('info', `🔄 Rotated QR preview by ${deg} degrees`);
+                                  }}
+                                  className={`h-6 rounded-lg border text-[6px] font-mono font-black transition-all cursor-pointer flex items-center justify-center ${
+                                    qrRotation === deg
+                                      ? 'border-amber-500 bg-amber-500/15 text-amber-450 font-bold'
+                                      : 'border-slate-850 bg-slate-900/60 text-zinc-400 hover:text-zinc-200'
+                                  }`}
+                                >
+                                  {deg}°
+                                </button>
+                              ))}
+                            </div>
+                          </div>
+
+                          {/* QR Code Display Size Control */}
+                          <div className="bg-slate-950/60 p-2.5 rounded-xl border border-slate-800/60 space-y-2">
+                            <div className="flex items-center justify-between">
+                              <div className="flex flex-col">
+                                <span className="text-[7.5px] font-mono text-zinc-400 uppercase tracking-wider font-extrabold flex items-center gap-1">
+                                  <Maximize2 className="w-2.5 h-2.5 text-zinc-400 shrink-0" />
+                                  <span>QR Code Display Size</span>
+                                </span>
+                                <span className="text-[5px] text-zinc-500 font-mono">Scale preview in modal (50% to 200%)</span>
+                              </div>
+                              <span className="text-[6.5px] text-amber-500 font-mono font-bold select-none" id="qr-display-size-val">{qrDisplaySize}%</span>
+                            </div>
+
+                            <div className="space-y-2">
+                              {/* Range Slider Control */}
+                              <div className="flex items-center gap-2">
+                                <span className="text-[5.5px] font-mono text-zinc-500 select-none">50%</span>
+                                <input
+                                  type="range"
+                                  id="qr-display-size-slider"
+                                  min="50"
+                                  max="200"
+                                  step="5"
+                                  value={qrDisplaySize}
+                                  onChange={(e) => {
+                                    const val = parseInt(e.target.value, 10);
+                                    setQrDisplaySize(val);
+                                  }}
+                                  className="w-full h-1 bg-slate-900 rounded-lg appearance-none cursor-pointer accent-amber-500 border border-slate-800"
+                                />
+                                <span className="text-[5.5px] font-mono text-zinc-500 select-none">200%</span>
+                              </div>
+
+                              {/* Quick Preset Buttons */}
+                              <div className="grid grid-cols-4 gap-1">
+                                {[50, 100, 150, 200].map((preset) => (
+                                  <button
+                                    key={preset}
+                                    type="button"
+                                    onClick={() => {
+                                      setQrDisplaySize(preset);
+                                      addLog('info', `📏 Set QR display size to ${preset}%`);
+                                    }}
+                                    className={`h-5 rounded-lg border text-[5.5px] font-mono font-black transition-all cursor-pointer flex items-center justify-center ${
+                                      qrDisplaySize === preset
+                                        ? 'border-amber-500 bg-amber-500/15 text-amber-450 font-bold'
+                                        : 'border-slate-850 bg-slate-900/60 text-zinc-400 hover:text-zinc-200'
+                                    }`}
+                                  >
+                                    {preset}%
+                                  </button>
+                                ))}
+                              </div>
+                            </div>
+                          </div>
+
+                          {/* Print & Export Scale Control */}
+                          <div className="bg-slate-950/60 p-2.5 rounded-xl border border-slate-800/60 space-y-2">
+                            <div className="flex items-center justify-between">
+                              <div className="flex flex-col">
+                                <span className="text-[7.5px] font-mono text-zinc-400 uppercase tracking-wider font-extrabold flex items-center gap-1">
+                                  <Printer className="w-2.5 h-2.5 text-zinc-400 shrink-0" />
+                                  <span>Print & Export Scale</span>
+                                </span>
+                                <span className="text-[5px] text-zinc-500 font-mono">Set size from 100% to 300%</span>
+                              </div>
+                              <span className="text-[6.5px] text-amber-500 font-mono font-bold select-none">{qrScale}%</span>
+                            </div>
+
+                            <div className="space-y-2">
+                              {/* Range Slider Control */}
+                              <div className="flex items-center gap-2">
+                                <span className="text-[5.5px] font-mono text-zinc-500 select-none">100%</span>
+                                <input
+                                  type="range"
+                                  min="100"
+                                  max="300"
+                                  step="10"
+                                  value={qrScale}
+                                  onChange={(e) => {
+                                    const val = parseInt(e.target.value, 10);
+                                    setQrScale(val);
+                                  }}
+                                  className="w-full h-1 bg-slate-900 rounded-lg appearance-none cursor-pointer accent-amber-500 border border-slate-800"
+                                />
+                                <span className="text-[5.5px] font-mono text-zinc-500 select-none">300%</span>
+                              </div>
+
+                              {/* Quick Preset Buttons */}
+                              <div className="grid grid-cols-4 gap-1">
+                                {[100, 150, 200, 300].map((preset) => (
+                                  <button
+                                    key={preset}
+                                    type="button"
+                                    onClick={() => {
+                                      setQrScale(preset);
+                                      addLog('info', `📏 Set export QR scale to ${preset}%`);
+                                    }}
+                                    className={`h-5 rounded-lg border text-[5.5px] font-mono font-black transition-all cursor-pointer flex items-center justify-center ${
+                                      qrScale === preset
+                                        ? 'border-amber-500 bg-amber-500/15 text-amber-450 font-bold'
+                                        : 'border-slate-850 bg-slate-900/60 text-zinc-400 hover:text-zinc-200'
+                                    }`}
+                                  >
+                                    {preset}%
+                                  </button>
+                                ))}
+                              </div>
+
+                              {/* Print DPI Dropdown */}
+                              <div className="flex items-center justify-between mt-1.5 pt-1.5 border-t border-slate-900/40" id="qr-print-dpi-container">
+                                <span className="text-[6.5px] font-mono text-zinc-500">Print DPI:</span>
+                                <select
+                                  id="qr-print-dpi-select"
+                                  value={qrPrintDpi}
+                                  onChange={(e) => {
+                                    const val = e.target.value as 'standard' | 'high' | 'ultra';
+                                    setQrPrintDpi(val);
+                                    addLog('success', `📐 Print DPI set to: ${val === 'standard' ? 'Standard' : val === 'high' ? 'High (300DPI)' : 'Ultra (600DPI)'}`);
+                                  }}
+                                  className="bg-slate-950 border border-slate-850 text-amber-500 font-mono text-[7px] rounded px-1.5 py-0.5 outline-none focus:border-amber-500/50 cursor-pointer print-dpi-dropdown"
+                                >
+                                  <option value="standard">Standard</option>
+                                  <option value="high">High (300DPI)</option>
+                                  <option value="ultra">Ultra (600DPI)</option>
+                                </select>
+                              </div>
+
+                              {/* Border Style Presets */}
+                              <div className="flex flex-col pt-2 border-t border-slate-900/60 mt-1 gap-1.5" id="qr-border-style-presets-section">
+                                <div className="flex items-center justify-between">
+                                  <div className="flex flex-col">
+                                    <span className="text-[7.5px] font-mono text-zinc-400 uppercase tracking-wider font-extrabold flex items-center gap-1">
+                                      <span>Border Style Presets</span>
+                                    </span>
+                                    <span className="text-[5px] text-zinc-500 font-mono">Select Border Option to update live preview with custom CSS classes</span>
+                                  </div>
+                                  <div className="flex items-center gap-1">
+                                    <span className="text-[5.5px] font-mono text-zinc-500 select-none">Enabled</span>
+                                    <input
+                                      type="checkbox"
+                                      id="qr-print-border-checkbox"
+                                      checked={qrPrintBorder}
+                                      onChange={(e) => {
+                                        setQrPrintBorder(e.target.checked);
+                                        addLog('info', `🖼️ QR print border is now ${e.target.checked ? 'ENABLED' : 'DISABLED'}.`);
+                                      }}
+                                      className="w-3.5 h-3.5 bg-slate-900 border-slate-850 text-amber-500 accent-amber-500 cursor-pointer rounded flex-shrink-0"
+                                    />
+                                  </div>
+                                </div>
+
+                                <div className="flex items-center justify-between" id="qr-border-style-dropdown-container">
+                                  <span className="text-[6.5px] font-mono text-zinc-500">Border Style:</span>
+                                  <select
+                                    id="qr-border-style-select"
+                                    value={qrBorderPreset}
+                                    onChange={(e) => {
+                                      const val = e.target.value as 'none' | 'minimalist' | 'rounded' | 'shadowed' | 'dotted' | 'double' | 'grooved' | 'thin' | 'solid' | 'dashed' | 'pulsing';
+                                      setQrBorderPreset(val);
+                                      // Ensure border is enabled so the user instantly sees the live preview update!
+                                      if (!qrPrintBorder) {
+                                        setQrPrintBorder(true);
+                                      }
+                                      addLog('success', `🎨 Border style preset set to: ${val.charAt(0).toUpperCase() + val.slice(1)}`);
+                                    }}
+                                    className="bg-slate-950 border border-slate-850 text-amber-500 font-mono text-[7px] rounded px-1.5 py-0.5 outline-none focus:border-amber-500/50 cursor-pointer border-style-dropdown"
+                                  >
+                                    <option value="none">None</option>
+                                    <option value="minimalist">Minimalist</option>
+                                    <option value="rounded">Rounded</option>
+                                    <option value="shadowed">Shadowed</option>
+                                    <option value="dotted">Dotted</option>
+                                    <option value="double">Double-Line</option>
+                                    <option value="grooved">Grooved</option>
+                                    <option value="thin">Thin</option>
+                                    <option value="solid">Solid</option>
+                                    <option value="dashed">Dashed</option>
+                                    <option value="pulsing">Pulsing</option>
+                                  </select>
+                                </div>
+
+                                {qrBorderPreset === 'pulsing' && (
+                                  <div className="flex flex-col gap-1 mt-1 pl-1 animate-[fadeIn_0.12s_ease-out]" id="qr-pulse-intensity-slider-container">
+                                    <div className="flex items-center justify-between">
+                                      <span className="text-[6.5px] font-mono text-zinc-500">Pulse Intensity:</span>
+                                      <span className="text-[6px] font-mono text-amber-500 font-bold">
+                                        {qrPulseIntensity}/10
+                                      </span>
+                                    </div>
+                                    <input
+                                      type="range"
+                                      id="qr-pulse-intensity-slider"
+                                      min="1"
+                                      max="10"
+                                      step="1"
+                                      value={qrPulseIntensity}
+                                      onChange={(e) => {
+                                        const val = parseInt(e.target.value, 10);
+                                        setQrPulseIntensity(val);
+                                        addLog('info', `⚡ Pulse glow intensity adjusted to tier: ${val}/10`);
+                                      }}
+                                      className="w-full h-1 bg-slate-950 rounded-lg appearance-none cursor-pointer accent-amber-500 border-style-dropdown-pulse-intensity"
+                                    />
+
+                                    <div className="flex items-center justify-between mt-1" id="qr-pulse-speed-slider-container">
+                                      <span className="text-[6.5px] font-mono text-zinc-500">Pulse Speed:</span>
+                                      <span className="text-[6px] font-mono text-amber-500 font-bold">
+                                        {qrPulseSpeed.toFixed(1)}s
+                                      </span>
+                                    </div>
+                                    <input
+                                      type="range"
+                                      id="qr-pulse-speed-slider"
+                                      min="0.4"
+                                      max="4.0"
+                                      step="0.1"
+                                      value={qrPulseSpeed}
+                                      onChange={(e) => {
+                                        const val = parseFloat(e.target.value);
+                                        setQrPulseSpeed(val);
+                                        addLog('info', `⚡ Pulse speed updated to: ${val.toFixed(1)}s`);
+                                      }}
+                                      className="w-full h-1 bg-slate-950 rounded-lg appearance-none cursor-pointer accent-amber-500 border-style-dropdown-pulse-speed"
+                                    />
+                                  </div>
+                                )}
+
+                                <div className="flex items-center justify-between mt-1 pl-1" id="qr-custom-border-color-picker-container">
+                                  <span className="text-[6.5px] font-mono text-zinc-500">Border Color:</span>
+                                  <div className="flex items-center gap-1 bg-slate-950 border border-slate-850 rounded px-1 py-0.5 cursor-pointer">
+                                    <input
+                                      type="color"
+                                      value={qrBorderColorCustom}
+                                      onChange={(e) => {
+                                        setQrBorderColorCustom(e.target.value);
+                                        setQrPrintBorderColor(e.target.value);
+                                        addLog('info', `🎨 QR Custom Border Color updated to: ${e.target.value.toUpperCase()}`);
+                                      }}
+                                      className="w-4 h-3 bg-transparent border-0 rounded cursor-pointer shrink-0"
+                                      id="qr-custom-border-color"
+                                      title="Custom Border Color"
+                                    />
+                                    <label htmlFor="qr-custom-border-color" className="text-[5.5px] font-mono text-amber-500 font-bold uppercase cursor-pointer select-none">
+                                      {qrBorderColorCustom}
+                                    </label>
+                                  </div>
+                                </div>
+
+                                <div className="flex flex-col gap-1 mt-1 pl-1" id="qr-custom-border-width-slider-container">
+                                  <div className="flex items-center justify-between">
+                                    <span className="text-[6.5px] font-mono text-zinc-500">Border Width:</span>
+                                    <span className="text-[6px] font-mono text-amber-500 font-bold">{qrBorderWidthSlider}px</span>
+                                  </div>
+                                  <input
+                                    type="range"
+                                    min="1"
+                                    max="12"
+                                    step="0.5"
+                                    value={qrBorderWidthSlider}
+                                    onChange={(e) => {
+                                      const val = parseFloat(e.target.value);
+                                      setQrBorderWidthSlider(val);
+                                      addLog('info', `📏 QR Custom Border Width updated to: ${val}px`);
+                                    }}
+                                    className="w-full h-1 bg-slate-950 rounded-lg appearance-none cursor-pointer accent-amber-500 border-width-slider"
+                                  />
+                                </div>
+
+                                {qrPrintBorder && (
+                                  <div className="space-y-2 pl-2 animate-[fadeIn_0.1s_ease-out]">
+                                    <div className="flex items-center justify-between">
+                                      <span className="text-[6.5px] font-mono text-zinc-500">Border Width:</span>
+                                      <select
+                                        id="qr-print-border-width-select"
+                                        value={qrPrintBorderWidth}
+                                        onChange={(e) => {
+                                          const val = e.target.value as 'thin' | 'medium' | 'thick';
+                                          setQrPrintBorderWidth(val);
+                                          addLog('info', `📏 Print border width set to: ${val.toUpperCase()}`);
+                                        }}
+                                        className="bg-slate-950 border border-slate-850 text-amber-500 font-mono text-[7px] rounded px-1.5 py-0.5 outline-none focus:border-amber-500/50 cursor-pointer"
+                                      >
+                                        <option value="thin">Thin (1.5px)</option>
+                                        <option value="medium">Medium (3.5px)</option>
+                                        <option value="thick">Thick (6px)</option>
+                                      </select>
+                                    </div>
+
+                                    {/* Border Color Picker */}
+                                    <div className="flex items-center justify-between" id="qr-print-border-color-picker-container">
+                                      <span className="text-[6.5px] font-mono text-zinc-500">Border Color:</span>
+                                      <div className="flex items-center gap-1.5 bg-slate-950 border border-slate-850 px-1.5 py-0.5 rounded cursor-pointer">
+                                        <input
+                                          type="color"
+                                          value={qrPrintBorderColor}
+                                          onChange={(e) => {
+                                            setQrPrintBorderColor(e.target.value);
+                                            addLog('info', `🎨 Print border color set to: ${e.target.value.toUpperCase()}`);
+                                          }}
+                                          className="w-4.5 h-3.5 bg-transparent border-0 rounded cursor-pointer shrink-0"
+                                          id="qr-print-border-color-picker"
+                                          title="Print Border Color"
+                                        />
+                                        <label htmlFor="qr-print-border-color-picker" className="text-[6.5px] font-mono text-amber-500 font-bold uppercase cursor-pointer select-none">
+                                          {qrPrintBorderColor}
+                                        </label>
+                                      </div>
+                                    </div>
+
+                                    {/* Granular Padding & Margin Control Sliders */}
+                                    <div className="space-y-2 pt-2 border-t border-slate-900/40">
+                                      {/* Padding Slider */}
+                                      <div className="space-y-0.5">
+                                        <div className="flex items-center justify-between text-[6px] font-mono">
+                                          <span className="text-zinc-500">Border Padding:</span>
+                                          <span className="text-amber-500 font-bold" id="qr-padding-val">{qrPrintPadding}px</span>
+                                        </div>
+                                        <input
+                                          type="range"
+                                          id="qr-padding-slider"
+                                          min="0"
+                                          max="24"
+                                          step="1"
+                                          value={qrPrintPadding}
+                                          onChange={(e) => {
+                                            const val = parseInt(e.target.value, 10);
+                                            setQrPrintPadding(val);
+                                            addLog('info', `📏 QR padding adjusted to: ${val}px`);
+                                          }}
+                                          className="w-full h-1 bg-slate-950 rounded-lg appearance-none cursor-pointer accent-amber-500"
+                                        />
+                                      </div>
+
+                                      {/* Inner Padding Slider */}
+                                      <div className="space-y-0.5" id="qr-inner-padding-slider-container">
+                                        <div className="flex items-center justify-between text-[6px] font-mono">
+                                          <span className="text-zinc-500">Inner Padding:</span>
+                                          <span className="text-amber-500 font-bold" id="qr-inner-padding-val">{qrInnerPadding}px</span>
+                                        </div>
+                                        <input
+                                          type="range"
+                                          id="qr-inner-padding-slider"
+                                          min="0"
+                                          max="16"
+                                          step="1"
+                                          value={qrInnerPadding}
+                                          onChange={(e) => {
+                                            const val = parseInt(e.target.value, 10);
+                                            setQrInnerPadding(val);
+                                            addLog('info', `📏 QR inner padding adjusted to: ${val}px`);
+                                          }}
+                                          className="w-full h-1 bg-slate-950 rounded-lg appearance-none cursor-pointer accent-amber-500"
+                                        />
+                                      </div>
+
+                                      {/* Margin Slider */}
+                                      <div className="space-y-0.5">
+                                        <div className="flex items-center justify-between text-[6px] font-mono">
+                                          <span className="text-zinc-500">Border Margin:</span>
+                                          <span className="text-amber-500 font-bold" id="qr-margin-val">{qrPrintMargin}px</span>
+                                        </div>
+                                        <input
+                                          type="range"
+                                          id="qr-margin-slider"
+                                          min="0"
+                                          max="24"
+                                          step="1"
+                                          value={qrPrintMargin}
+                                          onChange={(e) => {
+                                            const val = parseInt(e.target.value, 10);
+                                            setQrPrintMargin(val);
+                                            addLog('info', `📏 QR margin adjusted to: ${val}px`);
+                                          }}
+                                          className="w-full h-1 bg-slate-950 rounded-lg appearance-none cursor-pointer accent-amber-500"
+                                        />
+                                      </div>
+
+                                      {/* QR Pattern Density Slider */}
+                                      <div className="space-y-0.5" id="qr-pattern-density-slider-container">
+                                        <div className="flex items-center justify-between text-[6px] font-mono">
+                                          <span className="text-zinc-500">QR Pattern Density:</span>
+                                          <span className="text-amber-500 font-bold animate-[fadeIn_0.15s_ease-out]" id="qr-pattern-density-val">
+                                            {qrPatternDensity === 1 ? 'Low (Far / Low Res)' : 
+                                             qrPatternDensity === 2 ? 'Medium (Balanced)' : 
+                                             qrPatternDensity === 3 ? 'High (Standard)' : 
+                                             'Ultra (Near / Fine)'}
+                                          </span>
+                                        </div>
+                                        <input
+                                          type="range"
+                                          id="qr-pattern-density-slider"
+                                          min="1"
+                                          max="4"
+                                          step="1"
+                                          value={qrPatternDensity}
+                                          onChange={(e) => {
+                                            const val = parseInt(e.target.value, 10);
+                                            setQrPatternDensity(val);
+                                            addLog('info', `📏 QR pattern density adjusted to: ${val}`);
+                                          }}
+                                          className="w-full h-1 bg-slate-950 rounded-lg appearance-none cursor-pointer accent-amber-500"
+                                        />
+                                      </div>
+
+                                      {/* Background Opacity Slider */}
+                                      <div className="space-y-0.5" id="qr-bg-opacity-slider-container">
+                                        <div className="flex items-center justify-between text-[6px] font-mono">
+                                          <span className="text-zinc-500">BG Opacity:</span>
+                                          <span className="text-amber-500 font-bold" id="qr-bg-opacity-val">{qrBgOpacity}%</span>
+                                        </div>
+                                        <input
+                                          type="range"
+                                          id="qr-bg-opacity-slider"
+                                          min="0"
+                                          max="100"
+                                          step="5"
+                                          value={qrBgOpacity}
+                                          onChange={(e) => {
+                                            const val = parseInt(e.target.value, 10);
+                                            setQrBgOpacity(val);
+                                            if (val === 0) {
+                                              setQrBgTransparent(true);
+                                            } else if (qrBgTransparent) {
+                                              setQrBgTransparent(false);
+                                            }
+                                            addLog('info', `🖼️ QR background opacity adjusted to: ${val}%`);
+                                          }}
+                                          className="w-full h-1 bg-slate-950 rounded-lg appearance-none cursor-pointer accent-amber-500"
+                                        />
+                                      </div>
+                                    </div>
+                                  </div>
+                                )}
+                              </div>
+
+                              {/* Print All Selected Settings */}
+                              <div className="flex items-center justify-between pt-2 border-t border-slate-900/60 mt-1">
+                                <div className="flex flex-col">
+                                  <span className="text-[7.5px] font-mono text-zinc-400 uppercase tracking-wider font-extrabold flex items-center gap-1">
+                                    <span>Print All Selected</span>
+                                  </span>
+                                  <span className="text-[5px] text-zinc-500 font-mono">
+                                    {selectedContactIds.length > 0 
+                                      ? `Print batch of ${selectedContactIds.length} selected contacts` 
+                                      : 'No contacts selected in list'}
+                                  </span>
+                                </div>
+                                <input
+                                  type="checkbox"
+                                  id="qr-print-all-selected-checkbox"
+                                  checked={qrPrintAllSelected}
+                                  onChange={(e) => {
+                                    setQrPrintAllSelected(e.target.checked);
+                                    addLog('info', `🖨️ Batch printing for all selected contacts is now ${e.target.checked ? 'ENABLED' : 'DISABLED'}.`);
+                                  }}
+                                  className="w-3.5 h-3.5 bg-slate-900 border-slate-850 text-amber-500 accent-amber-500 cursor-pointer rounded flex-shrink-0"
+                                />
+                              </div>
+
+                              {/* Toggle QR Overlay (Custom Emblem Visibility Control) */}
+                              <div className="flex items-center justify-between pt-2 border-t border-slate-900/60 mt-1" id="qr-toggle-overlay-container">
+                                <div className="flex flex-col">
+                                  <span className="text-[7.5px] font-mono text-zinc-400 uppercase tracking-wider font-extrabold flex items-center gap-1">
+                                    <span>Toggle QR Overlay</span>
+                                  </span>
+                                  <span className="text-[5px] text-zinc-500 font-mono">
+                                    {showQrOverlay && qrOverlayLogo ? 'Emblem active in central focal point' : 'Hidden for maximized scan readability'}
+                                  </span>
+                                </div>
+                                <button
+                                  id="qr-toggle-overlay-btn"
+                                  type="button"
+                                  role="switch"
+                                  aria-checked={showQrOverlay && !!qrOverlayLogo}
+                                  onClick={() => {
+                                    if (!qrOverlayLogo) {
+                                      const shieldSvg = `data:image/svg+xml;utf8,<svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="%232dd4bf" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"><path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"/></svg>`;
+                                      setQrOverlayLogo(shieldSvg);
+                                      setShowQrOverlay(true);
+                                      addLog('success', '🧩 Safety Shield emblem applied as default overlay logo.');
+                                    } else {
+                                      const nextState = !showQrOverlay;
+                                      setShowQrOverlay(nextState);
+                                      addLog('info', `🧩 QR code logo overlay is now ${nextState ? 'visible' : 'hidden'} to verify scanner compatibility.`);
+                                    }
+                                  }}
+                                  className={`w-7 h-4 rounded-full p-0.5 transition-colors duration-200 cursor-pointer border flex items-center ${
+                                    showQrOverlay && qrOverlayLogo ? 'bg-teal-500/30 border-teal-500/40 justify-end' : 'bg-slate-900 border-slate-800 justify-start'
+                                  }`}
+                                  title="Click to toggle the center emblem layout on/off on export and preview"
+                                >
+                                  <div className={`w-2.5 h-2.5 rounded-full bg-white shadow-md transform transition-all duration-200 ${showQrOverlay && qrOverlayLogo ? 'bg-teal-400' : 'bg-zinc-500'}`} />
+                                </button>
+                              </div>
+                            </div>
+                          </div>
+ 
                           {/* QR Code Canvas/Image container */}
-                          <div className="flex flex-col items-center justify-center bg-slate-950 border border-slate-800 p-4 rounded-xl shadow-inner relative group">
+                          <div
+                            tabIndex={0}
+                            className={`qr-container scan-effect glow-cycle pulsing-border shadow-expansion highlight-border flex flex-col items-center justify-center bg-slate-950 border border-slate-800 p-4 rounded-xl shadow-inner relative group min-h-[175px] overflow-hidden transition-transform duration-300 ease-out hover:scale-[1.03] ${
+                              qrBorderPreset === 'grooved' ? 'border-preset-grooved' : ''
+                            } ${
+                              qrBorderPreset === 'double' ? 'border-preset-double' : ''
+                            } ${
+                              qrBorderPreset === 'pulsing' ? 'border-pulse-glow' : ''
+                            }`}
+                            style={{
+                              ['--pulse-intensity' as any]: qrPulseIntensity,
+                              ['--pulse-speed' as any]: `${qrPulseSpeed}s`
+                            }}
+                          >
                             {/* Accent corners */}
                             <div className="absolute top-0 left-0 w-2 h-2 border-t-2 border-l-2 border-teal-500 rounded-tl-sm"></div>
                             <div className="absolute top-0 right-0 w-2 h-2 border-t-2 border-r-2 border-teal-500 rounded-tr-sm"></div>
                             <div className="absolute bottom-0 left-0 w-2 h-2 border-b-2 border-l-2 border-teal-500 rounded-bl-sm"></div>
                             <div className="absolute bottom-0 right-0 w-2 h-2 border-b-2 border-r-2 border-teal-500 rounded-br-sm"></div>
+ 
+                            {/* Floating Logo Overlay Toggle Button */}
+                            <button
+                              type="button"
+                              id="qr-logo-visibility-toggle"
+                              onClick={() => {
+                                if (!qrOverlayLogo) {
+                                  const shieldSvg = `data:image/svg+xml;utf8,<svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="%232dd4bf" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"><path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"/></svg>`;
+                                  setQrOverlayLogo(shieldSvg);
+                                  setShowQrOverlay(true);
+                                  addLog('success', '🧩 Safety Shield emblem applied as default overlay logo.');
+                                } else {
+                                  const nextState = !showQrOverlay;
+                                  setShowQrOverlay(nextState);
+                                  addLog('info', `🧩 QR code logo overlay is now ${nextState ? 'visible' : 'hidden'} to verify scanner compatibility.`);
+                                }
+                              }}
+                              className={`absolute top-2 right-2 text-[5.8px] font-mono uppercase font-black px-1.5 py-0.5 rounded border flex items-center gap-1 transition-all duration-150 z-30 cursor-pointer ${
+                                showQrOverlay && qrOverlayLogo
+                                  ? 'bg-teal-500/10 border-teal-500/30 text-teal-400 hover:bg-teal-500/20 hover:border-teal-400 shadow-[0_0_8px_rgba(20,184,166,0.1)]'
+                                  : 'bg-slate-900/90 border-slate-800 text-zinc-500 hover:text-zinc-350 hover:bg-slate-850'
+                              }`}
+                              title="Toggle Logo Overlay on/off for clearer scan test"
+                            >
+                              {showQrOverlay && qrOverlayLogo ? <Eye className="w-2.5 h-2.5 shrink-0" /> : <EyeOff className="w-2.5 h-2.5 shrink-0" />}
+                              <span>Logo: {showQrOverlay && qrOverlayLogo ? "ON" : "OFF"}</span>
+                            </button>
 
-                            <img
-                              src={`https://api.qrserver.com/v1/create-qr-code/?size=180x180&color=2dd4bf&bgcolor=020617&data=${encodeURIComponent(
-                                `BEGIN:VCARD\nVERSION:3.0\nFN:${qrShareContact.name}\nTEL:${qrShareContact.phone || ''}\nEMAIL:${qrShareContact.email || ''}\nEND:VCARD`
-                              )}`}
-                              alt="Contact QR Code"
-                              className="w-36 h-36 border border-slate-900 rounded-md select-none pointer-events-auto"
-                              referrerPolicy="no-referrer"
-                            />
-                            
-                            <span className="text-[6.5px] font-mono text-zinc-500 mt-2 text-center select-none uppercase tracking-widest">
-                              Scan with smartphone camera
-                            </span>
+                            {qrError ? (
+                              <div className="flex flex-col items-center justify-center py-4 text-center space-y-3">
+                                <div className="w-12 h-12 rounded-full bg-red-950/45 border border-dashed border-red-800/60 flex items-center justify-center text-red-500">
+                                  <AlertTriangle className="w-6 h-6 animate-pulse text-red-500" />
+                                </div>
+                                <div className="text-center space-y-2">
+                                  <div className="text-[9px] font-bold text-red-400">QR Generation Failed</div>
+                                  <div className="text-[6.5px] text-zinc-400 max-w-[180px] leading-normal font-medium">
+                                    The secure QR vCard compiler stream was interrupted or failed.
+                                  </div>
+                                  <button
+                                    type="button"
+                                    onClick={() => handleShareQR(qrShareContact)}
+                                    className="px-3 py-1 bg-red-900/60 hover:bg-red-850 border border-red-700/50 hover:border-red-500 rounded text-[7px] font-bold text-white uppercase tracking-wider flex items-center gap-1 mx-auto cursor-pointer transition-all"
+                                  >
+                                    <RefreshCw className={`w-2.5 h-2.5 ${isGeneratingQr ? 'animate-spin' : ''}`} />
+                                    <span>Retry</span>
+                                  </button>
+                                </div>
+                              </div>
+                            ) : qrPreviewMode === 'covert' && qrShareContact ? (
+                              <>
+                                <div className="relative w-36 h-36 shrink-0 flex items-center justify-center" style={{ transform: `rotate(${qrRotation}deg) scale(${qrDisplaySize / 100})`, transformOrigin: 'center center', transition: 'transform 0.3s cubic-bezier(0.4, 0, 0.2, 1)' }}>
+                                                                  <canvas
+                                    ref={covertCanvasRef}
+                                    width={144}
+                                    height={144}
+                                    className={`w-full h-full rounded-md select-none pointer-events-auto animate-[fadeIn_0.15s_ease-out] transition-all ${getPreviewBorderClasses(qrPrintBorder, qrPrintBorderWidth, qrBorderPreset)}`}
+                                    style={{
+                                      padding: qrPrintBorder ? `${qrPrintPadding + qrInnerPadding}px` : `${qrInnerPadding}px`,
+                                      margin: `${qrPrintMargin}px`,
+                                      boxSizing: 'border-box',
+                                      borderColor: qrPrintBorder ? 'var(--qr-border-color, #14b8a6)' : undefined,
+                                      borderWidth: 'var(--qr-border-width, 3px)'
+                                    }}
+                                  />
+                                  {qrOverlayLogo && showQrOverlay && (
+                                    <div className="absolute top-1/2 left-1/2 -translate-x-1/2 -translate-y-1/2 w-8 h-8 rounded-lg bg-slate-950 border-2 border-slate-800 flex items-center justify-center overflow-hidden shadow-lg select-none pointer-events-none p-0.5 animate-[zoomIn_0.15s_ease-out]">
+                                      <img src={qrOverlayLogo} alt="QR logo emblem overlay" className="w-full h-full object-cover rounded-md" />
+                                    </div>
+                                  )}
+                                </div>
+                                
+                                <span className="text-[6.5px] font-mono text-purple-400 mt-2 text-center select-none uppercase tracking-widest font-black">
+                                  Covert Noise Mode Active
+                                </span>
+
+                                {qrPrintBorder && (
+                                  <span className="text-[5.5px] font-mono text-amber-500 mt-1 bg-amber-500/10 border border-amber-500/20 px-1.5 py-0.5 rounded uppercase tracking-wider font-extrabold animate-[fadeIn_0.1s_ease-out]">
+                                    Print Border: {qrPrintBorderWidth.toUpperCase()} ({qrBorderPreset.toUpperCase()}) P:{qrPrintPadding}px IP:{qrInnerPadding}px M:{qrPrintMargin}px D:{qrPatternDensity}
+                                  </span>
+                                )}
+                              </>
+                            ) : generatedQrDataUrl ? (
+                              <>
+                                <div className="relative w-36 h-36 shrink-0 flex items-center justify-center" style={{ transform: `rotate(${qrRotation}deg) scale(${qrDisplaySize / 100})`, transformOrigin: 'center center', transition: 'transform 0.3s cubic-bezier(0.4, 0, 0.2, 1)' }}>
+                                  <img
+                                    src={generatedQrDataUrl}
+                                    alt="Contact QR Code"
+                                    className={`w-full h-full rounded-md select-none pointer-events-auto animate-[fadeIn_0.15s_ease-out] transition-all ${getPreviewBorderClasses(qrPrintBorder, qrPrintBorderWidth, qrBorderPreset)}`}
+                                    style={{
+                                      padding: qrPrintBorder ? `${qrPrintPadding + qrInnerPadding}px` : `${qrInnerPadding}px`,
+                                      margin: `${qrPrintMargin}px`,
+                                      boxSizing: 'border-box',
+                                      borderColor: qrPrintBorder ? 'var(--qr-border-color, #14b8a6)' : undefined,
+                                      borderWidth: 'var(--qr-border-width, 3px)'
+                                    }}
+                                    referrerPolicy="no-referrer"
+                                    onError={() => setQrError(true)}
+                                  />
+                                  {qrOverlayLogo && showQrOverlay && (
+                                    <div className="absolute top-1/2 left-1/2 -translate-x-1/2 -translate-y-1/2 w-8 h-8 rounded-lg bg-slate-950 border-2 border-slate-800 flex items-center justify-center overflow-hidden shadow-lg select-none pointer-events-none p-0.5 animate-[zoomIn_0.15s_ease-out]" style={{ backgroundColor: qrBgTransparent ? 'transparent' : `#${qrBgColor}` }}>
+                                      <img src={qrOverlayLogo} alt="QR logo emblem overlay" className="w-full h-full object-cover rounded-md" />
+                                    </div>
+                                  )}
+                                </div>
+                                
+                                <span className="text-[6.5px] font-mono text-zinc-400 mt-2 text-center select-none uppercase tracking-widest">
+                                  Scan with smartphone camera
+                                </span>
+
+                                {qrPrintBorder && (
+                                  <span className="text-[5.5px] font-mono text-amber-500 mt-1 bg-amber-500/10 border border-amber-500/20 px-1.5 py-0.5 rounded uppercase tracking-wider font-extrabold animate-[fadeIn_0.1s_ease-out]">
+                                    Print Border: {qrPrintBorderWidth.toUpperCase()} ({qrBorderPreset.toUpperCase()}) P:{qrPrintPadding}px IP:{qrInnerPadding}px M:{qrPrintMargin}px D:{qrPatternDensity}
+                                  </span>
+                                )}
+                              </>
+                            ) : (
+                              <div className="flex flex-col items-center justify-center py-4 text-center space-y-3">
+                                <div className="w-12 h-12 rounded-full bg-slate-900 border border-dashed border-slate-800/60 flex items-center justify-center text-slate-500">
+                                  <QrCode className="w-6 h-6 animate-pulse text-amber-500/80" />
+                                </div>
+                                <div className="text-center space-y-1">
+                                  <div className="text-[9px] font-bold text-slate-350">QR Code Deferred</div>
+                                  <div className="text-[6.5px] text-zinc-500 max-w-[180px] leading-normal font-medium">
+                                    Click the prominent <strong className="text-amber-500">"Share QR"</strong> button below to compose local vCard metadata and generate the live code scan.
+                                  </div>
+                                </div>
+                              </div>
+                            )}
                           </div>
+
+                          <button
+                            type="button"
+                            id="qr-run-scan-test-btn"
+                            onClick={() => {
+                              const testVcard = `BEGIN:VCARD\nVERSION:3.0\nFN:Test Scan Participant\nTEL:+1 (555) 987-6543\nEMAIL:scanner.test@secureops.net\nEND:VCARD`;
+                              const parsed = parseQRData(testVcard);
+                              if (parsed.name && parsed.phone) {
+                                const newId = Math.random().toString(36).substring(2, 9);
+                                const newContactItem: Contact = {
+                                  id: newId,
+                                  name: parsed.name,
+                                  phone: parsed.phone,
+                                  email: parsed.email || 'covert@rescueops.net',
+                                  whatsApp: parsed.phone,
+                                  group: 'Family',
+                                  quickAction: 'none',
+                                  alertFrequency: 0,
+                                  tags: ['Scanned', 'Test']
+                                };
+                                setContacts(prev => [...prev, newContactItem]);
+                                addLog('success', `📲 [Scan Test] Successfully simulated scan of "${parsed.name}" (${parsed.phone}). Created a new contact record!`);
+                              }
+                            }}
+                            className="w-full bg-gradient-to-r from-teal-600 to-teal-500 hover:from-teal-500 hover:to-teal-400 text-slate-950 font-extrabold text-[8px] py-1.5 rounded-lg uppercase tracking-wide cursor-pointer text-center transition-all flex items-center justify-center gap-1.5 shadow-[0_0_12px_rgba(20,184,166,0.15)] hover:shadow-[0_0_18px_rgba(20,184,166,0.35)]"
+                            title="Simulate scanning a test vCard QR code using this device's camera receiver."
+                          >
+                            <Zap className="w-2.5 h-2.5 text-slate-950 shrink-0 animate-pulse" />
+                            <span>Run Scan Test</span>
+                          </button>
 
                           <div className="text-[7.5px] text-zinc-400 bg-slate-950/40 p-2 rounded-lg border border-slate-850/50 leading-relaxed font-sans italic">
                             💡 This QR code encodes a secure <strong>vCard profile metadata</strong> container. Scanning this image on any iOS or Android device instantly parses the contact's name, phone, and email responder routes.
@@ -5600,6 +7997,29 @@ export default function App() {
                         </div>
 
                         <div className="space-y-2 pt-2 border-t border-slate-800/60">
+                          {qrError ? (
+                            <button
+                              type="button"
+                              disabled={isGeneratingQr}
+                              onClick={() => handleShareQR(qrShareContact)}
+                              className="w-full bg-gradient-to-r from-red-600 to-red-500 text-white disabled:from-slate-800 disabled:to-slate-850 disabled:text-zinc-550 font-extrabold text-[9px] py-2 rounded-xl uppercase tracking-wider cursor-pointer text-center transition-all flex items-center justify-center gap-1.5 shadow-[0_0_15px_rgba(239,68,68,0.25)] hover:shadow-[0_0_20px_rgba(239,68,68,0.45)]"
+                            >
+                              <RefreshCw className={`w-3.5 h-3.5 shrink-0 ${isGeneratingQr ? 'animate-spin' : ''}`} />
+                              <span>{isGeneratingQr ? 'Generating QR...' : 'Retry Generation'}</span>
+                            </button>
+                          ) : (
+                            /* Prominent Share QR Button */
+                            <button
+                              type="button"
+                              disabled={isGeneratingQr}
+                              onClick={() => handleShareQR(qrShareContact)}
+                              className="w-full bg-gradient-to-r from-amber-600 to-amber-500 text-slate-950 hover:from-amber-500 hover:to-amber-400 disabled:from-slate-800 disabled:to-slate-850 disabled:text-zinc-500 font-extrabold text-[9px] py-2 rounded-xl uppercase tracking-wider cursor-pointer text-center transition-all flex items-center justify-center gap-1.5 shadow-[0_0_15px_rgba(245,158,11,0.2)] hover:shadow-[0_0_20px_rgba(245,158,11,0.45)]"
+                            >
+                              <QrCode className="w-3.5 h-3.5 shrink-0" />
+                              <span>{isGeneratingQr ? 'Generating QR...' : 'Share QR'}</span>
+                            </button>
+                          )}
+
                           <div className="flex gap-2">
                             <button
                               type="button"
@@ -5627,9 +8047,31 @@ export default function App() {
                               type="button"
                               onClick={async () => {
                                 try {
-                                  const qrUrl = `https://api.qrserver.com/v1/create-qr-code/?size=300x300&color=2dd4bf&bgcolor=020617&data=${encodeURIComponent(
+                                  let sizeParam = '400x400';
+                                  if (qrPrintDpi === 'high') {
+                                    sizeParam = '1200x1200';
+                                  } else if (qrPrintDpi === 'ultra') {
+                                    sizeParam = '2400x2400';
+                                  }
+
+                                  let qrUrl = `https://api.qrserver.com/v1/create-qr-code/?size=${sizeParam}&color=${qrFgColor}&bgcolor=${qrBgColor}&data=${encodeURIComponent(
                                     `BEGIN:VCARD\nVERSION:3.0\nFN:${qrShareContact.name}\nTEL:${qrShareContact.phone || ''}\nEMAIL:${qrShareContact.email || ''}\nEND:VCARD`
                                   )}`;
+                                  
+                                  if (qrBgTransparent || qrBgOpacity < 100) {
+                                    const response = await fetch(qrUrl);
+                                    const blob = await response.blob();
+                                    const base64 = await new Promise<string>((res) => {
+                                      const reader = new FileReader();
+                                      reader.onloadend = () => res(reader.result as string);
+                                      reader.readAsDataURL(blob);
+                                    });
+                                    const targetOpacity = qrBgTransparent ? 0 : qrBgOpacity;
+                                    qrUrl = await makeQrTransparent(base64, qrBgColor, targetOpacity);
+                                  } else if (qrPrintDpi === 'standard' && generatedQrDataUrl) {
+                                    qrUrl = generatedQrDataUrl;
+                                  }
+
                                   const response = await fetch(qrUrl);
                                   const blob = await response.blob();
                                   const url = URL.createObjectURL(blob);
@@ -5640,7 +8082,7 @@ export default function App() {
                                   a.click();
                                   document.body.removeChild(a);
                                   URL.revokeObjectURL(url);
-                                  addLog('success', `💾 Downloaded QR Code image for "${qrShareContact.name}"`);
+                                  addLog('success', `💾 Downloaded QR Code image for "${qrShareContact.name}" at ${qrPrintDpi === 'standard' ? 'Standard' : qrPrintDpi === 'high' ? 'High (300DPI)' : 'Ultra (600DPI)'} resolution.`);
                                 } catch (error) {
                                   console.error("Error downloading QR Image: ", error);
                                   addLog('warning', "⚠️ Could not download QR Code natively due to networking. Try taking a screenshot or right-clicking to save.");
@@ -5653,6 +8095,706 @@ export default function App() {
                               <span>Save QR Code</span>
                             </button>
                           </div>
+
+                          <div className="flex gap-2">
+                            <button
+                              type="button"
+                              onClick={() => {
+                                const vcardText = `BEGIN:VCARD\nVERSION:3.0\nFN:${qrShareContact.name}\nTEL:${qrShareContact.phone || ''}\nEMAIL:${qrShareContact.email || ''}\nEND:VCARD`;
+                                const vcardLink = `data:text/vcard;charset=utf-8,${encodeURIComponent(vcardText)}`;
+                                navigator.clipboard.writeText(vcardLink)
+                                  .then(() => {
+                                    addLog('success', `📋 Copied shareable vCard link for "${qrShareContact.name}" to device clipboard.`);
+                                  })
+                                  .catch(() => {
+                                    addLog('warning', `⚠️ Clipboard copy failed. Please retry.`);
+                                  });
+                              }}
+                              className="flex-1 bg-slate-950 hover:bg-slate-900 text-teal-400 hover:text-white border border-slate-800 hover:border-teal-500/40 font-bold text-[8px] py-1.5 rounded-lg uppercase tracking-wide cursor-pointer text-center transition-all flex items-center justify-center gap-1"
+                              title="Generate and copy a client-side vCard link to send via messaging apps without downloading files."
+                            >
+                              <Copy className="w-2.5 h-2.5 text-teal-400 shrink-0" />
+                              <span>Copy Link</span>
+                            </button>
+
+                            <button
+                              type="button"
+                              onClick={async () => {
+                                if (qrPrintAllSelected && selectedContactIds.length > 0) {
+                                  addLog('info', `⏳ Gathering and processing ${selectedContactIds.length} contact card QR codes for bulk printing...`);
+                                  try {
+                                    const selectedContacts = contacts.filter(c => selectedContactIds.includes(c.id));
+                                    
+                                    let sizeParam = '400x400';
+                                    if (qrPrintDpi === 'high') {
+                                      sizeParam = '1200x1200';
+                                    } else if (qrPrintDpi === 'ultra') {
+                                      sizeParam = '2400x2400';
+                                    }
+
+                                    // Map and fetch transparent or normal QRs
+                                    const qrDataList = await Promise.all(
+                                      selectedContacts.map(async (c) => {
+                                        const qrUrl = `https://api.qrserver.com/v1/create-qr-code/?size=${sizeParam}&color=${qrFgColor}&bgcolor=${qrBgColor}&data=${encodeURIComponent(
+                                          `BEGIN:VCARD\nVERSION:3.0\nFN:${c.name}\nTEL:${c.phone || ''}\nEMAIL:${c.email || ''}\nEND:VCARD`
+                                        )}`;
+                                        
+                                        if (qrBgTransparent || qrBgOpacity < 100) {
+                                          try {
+                                            const response = await fetch(qrUrl);
+                                            const blob = await response.blob();
+                                            const base64 = await new Promise<string>((res) => {
+                                              const reader = new FileReader();
+                                              reader.onloadend = () => res(reader.result as string);
+                                              reader.readAsDataURL(blob);
+                                            });
+                                            const targetOpacity = qrBgTransparent ? 0 : qrBgOpacity;
+                                            const transparentData = await makeQrTransparent(base64, qrBgColor, targetOpacity);
+                                            return { contact: c, qrUrl: transparentData };
+                                          } catch (err) {
+                                            console.error("Failed model transparent conversions: ", err);
+                                            return { contact: c, qrUrl };
+                                          }
+                                        } else {
+                                          return { contact: c, qrUrl };
+                                        }
+                                      })
+                                    );
+
+                                    // Create hidden iframe for printing
+                                    const iframe = document.createElement('iframe');
+                                    iframe.style.position = 'fixed';
+                                    iframe.style.right = '0';
+                                    iframe.style.bottom = '0';
+                                    iframe.style.width = '0';
+                                    iframe.style.height = '0';
+                                    iframe.style.border = '0';
+                                    document.body.appendChild(iframe);
+
+                                    const doc = iframe.contentWindow?.document || iframe.contentDocument;
+                                    if (doc) {
+                                      const pagesHtml = qrDataList.map(({ contact: c, qrUrl }) => {
+                                        const vName = c.name;
+                                        const vPhone = c.phone || '';
+                                        const vEmail = c.email || '';
+                                        
+                                        return `
+                                          <div class="page">
+                                            <div class="card">
+                                              <div class="badge">EMERGENCY RESPONDER INFO</div>
+                                              <div class="title">${vName}</div>
+                                              <div class="subtitle">
+                                                ${vPhone ? `PHONE: ${vPhone}` : 'NO PHONE'}
+                                                ${vPhone && vEmail ? ' &bull; ' : ''}
+                                                ${vEmail ? `EMAIL: ${vEmail}` : ''}
+                                              </div>
+                                              <div class="qr-container" style="position: relative;">
+                                                <img class="qr-img" src="${qrUrl}" />
+                                                ${qrOverlayLogo && showQrOverlay ? `
+                                                <div style="
+                                                  position: absolute;
+                                                  top: 50%;
+                                                  left: 50%;
+                                                  transform: translate(-50%, -50%);
+                                                  width: ${44 * (qrScale / 100)}px;
+                                                  height: ${44 * (qrScale / 100)}px;
+                                                  border-radius: 8px;
+                                                  background: white;
+                                                  border: 2px solid #cbd5e1;
+                                                  display: flex;
+                                                  align-items: center;
+                                                  justify-content: center;
+                                                  overflow: hidden;
+                                                  padding: 2px;
+                                                  box-shadow: 0 4px 6px -1px rgba(0,0,0,0.1);
+                                                ">
+                                                  <img src="${qrOverlayLogo}" style="width: 100%; height: 100%; object-fit: cover; border-radius: 4.5px;" />
+                                                </div>
+                                                ` : ''}
+                                              </div>
+                                              <div class="footer">
+                                                SCAN WITH SMARTPHONE CAMERA TO SAVE CONTACT
+                                              </div>
+                                            </div>
+                                          </div>
+                                        `;
+                                      }).join('');
+
+                                      doc.write(`
+                                        <html>
+                                          <head>
+                                            <title>Print QR Codes - Batch</title>
+                                            <style>
+                                              @page {
+                                                size: portrait;
+                                                margin: 15mm;
+                                              }
+                                              body {
+                                                font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Helvetica, Arial, sans-serif;
+                                                background: white;
+                                                color: black;
+                                                margin: 0;
+                                                padding: 0;
+                                              }
+                                              .page {
+                                                display: flex;
+                                                flex-direction: column;
+                                                align-items: center;
+                                                justify-content: center;
+                                                height: 100vh;
+                                                box-sizing: border-box;
+                                                page-break-after: always;
+                                                break-after: page;
+                                              }
+                                              .page:last-child {
+                                                page-break-after: avoid;
+                                                break-after: avoid;
+                                              }
+                                              .card {
+                                                border: 2px solid #e1e8f0;
+                                                border-radius: 20px;
+                                                padding: 40px;
+                                                display: inline-block;
+                                                text-align: center;
+                                                width: ${420 * (qrScale / 100)}px;
+                                                max-width: 90%;
+                                                box-shadow: 0 10px 15px -3px rgba(0, 0, 0, 0.05);
+                                                background: white;
+                                                margin: auto;
+                                              }
+                                              .badge {
+                                                background-color: #f1f5f9;
+                                                color: #475569;
+                                                font-size: 10px;
+                                                font-weight: 700;
+                                                padding: 6px 12px;
+                                                border-radius: 20px;
+                                                display: inline-block;
+                                                margin-bottom: 20px;
+                                                text-transform: uppercase;
+                                                letter-spacing: 1px;
+                                              }
+                                              .title {
+                                                font-size: 26px;
+                                                font-weight: 800;
+                                                margin: 0 0 8px 0;
+                                                color: #0f172a;
+                                              }
+                                              .subtitle {
+                                                font-size: 13px;
+                                                color: #64748b;
+                                                margin: 0 0 30px 0;
+                                                font-family: monospace;
+                                              }
+                                              .qr-container {
+                                                margin: 20px auto;
+                                                padding: 20px;
+                                                border: 2px dashed #0ea5e9;
+                                                border-radius: 16px;
+                                                display: inline-block;
+                                                background: #f8fafc;
+                                                position: relative;
+                                              }
+                                              .qr-img {
+                                                width: ${240 * (qrScale / 100)}px;
+                                                height: ${240 * (qrScale / 100)}px;
+                                                display: block;
+                                                ${getPrintBorderStyles(qrPrintBorder, qrPrintBorderWidth, qrBorderPreset)}
+                                              }
+                                              .footer {
+                                                font-size: 11px;
+                                                color: #94a3b8;
+                                                margin: 25px 0 0 0;
+                                                text-transform: uppercase;
+                                                letter-spacing: 0.15em;
+                                                font-weight: 600;
+                                              }
+                                            </style>
+                                          </head>
+                                          <body>
+                                            ${pagesHtml}
+                                            <script>
+                                              window.onload = function() {
+                                                setTimeout(function() {
+                                                  window.print();
+                                                  setTimeout(function() {
+                                                    window.parent.document.body.removeChild(window.frameElement);
+                                                  }, 100);
+                                                }, 500);
+                                              };
+                                            </script>
+                                          </body>
+                                        </html>
+                                      `);
+                                      doc.close();
+                                      addLog('success', `🖨️ Opened batch print preview window for ${selectedContacts.length} emergency contacts.`);
+                                    }
+                                  } catch (error) {
+                                    console.error("Batch print error: ", error);
+                                    addLog('warning', "⚠️ Bulk printing encountered a network or render error.");
+                                  }
+                                } else {
+                                  const qrUrl = generatedQrDataUrl || `https://api.qrserver.com/v1/create-qr-code/?size=300x300&color=${qrFgColor}&bgcolor=${qrBgColor}&data=${encodeURIComponent(
+                                    `BEGIN:VCARD\nVERSION:3.0\nFN:${qrShareContact.name}\nTEL:${qrShareContact.phone || ''}\nEMAIL:${qrShareContact.email || ''}\nEND:VCARD`
+                                  )}`;
+                                  const vName = qrShareContact.name;
+                                  const vPhone = qrShareContact.phone || '';
+                                  const vEmail = qrShareContact.email || '';
+
+                                  // Create hidden iframe for standard sandbox-compliant print dialog initiation
+                                  const iframe = document.createElement('iframe');
+                                  iframe.style.position = 'fixed';
+                                  iframe.style.right = '0';
+                                  iframe.style.bottom = '0';
+                                  iframe.style.width = '0';
+                                  iframe.style.height = '0';
+                                  iframe.style.border = '0';
+                                  document.body.appendChild(iframe);
+
+                                  const doc = iframe.contentWindow?.document || iframe.contentDocument;
+                                  if (doc) {
+                                    doc.write(`
+                                      <html>
+                                        <head>
+                                          <title>Print QR Code - ${vName}</title>
+                                          <style>
+                                            @page {
+                                              size: portrait;
+                                              margin: 15mm;
+                                            }
+                                            body {
+                                              font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Helvetica, Arial, sans-serif;
+                                              text-align: center;
+                                              background: white;
+                                              color: black;
+                                              padding: 40px 10px;
+                                              margin: 0;
+                                            }
+                                            .print-container {
+                                              display: flex;
+                                              flex-direction: column;
+                                              align-items: center;
+                                              justify-content: center;
+                                              min-height: 80vh;
+                                            }
+                                            .card {
+                                              border: 2px solid #e1e8f0;
+                                              border-radius: 20px;
+                                              padding: 40px;
+                                              display: inline-block;
+                                              max-width: ${420 * (qrScale / 100)}px;
+                                              box-shadow: 0 10px 15px -3px rgba(0, 0, 0, 0.05);
+                                              background: white;
+                                            }
+                                            .badge {
+                                              background-color: #f1f5f9;
+                                              color: #475569;
+                                              font-size: 10px;
+                                              font-weight: 700;
+                                              padding: 6px 12px;
+                                              border-radius: 20px;
+                                              display: inline-block;
+                                              margin-bottom: 20px;
+                                              text-transform: uppercase;
+                                              letter-spacing: 1px;
+                                            }
+                                            .title {
+                                              font-size: 26px;
+                                              font-weight: 800;
+                                              margin: 0 0 8px 0;
+                                              color: #0f172a;
+                                            }
+                                            .subtitle {
+                                              font-size: 13px;
+                                              color: #64748b;
+                                              margin: 0 0 30px 0;
+                                              font-family: monospace;
+                                            }
+                                            .qr-container {
+                                              margin: 20px auto;
+                                              padding: 20px;
+                                              border: 2px dashed #0ea5e9;
+                                              border-radius: 16px;
+                                              display: inline-block;
+                                              background: #f8fafc;
+                                            }
+                                            .qr-img {
+                                              width: ${240 * (qrScale / 100)}px;
+                                              height: ${240 * (qrScale / 100)}px;
+                                              display: block;
+                                              ${getPrintBorderStyles(qrPrintBorder, qrPrintBorderWidth, qrBorderPreset)}
+                                            }
+                                            .footer {
+                                              font-size: 11px;
+                                              color: #94a3b8;
+                                              margin: 25px 0 0 0;
+                                              text-transform: uppercase;
+                                              letter-spacing: 0.15em;
+                                              font-weight: 600;
+                                            }
+                                          </style>
+                                        </head>
+                                        <body>
+                                          <div class="print-container">
+                                            <div class="card">
+                                              <div class="badge">EMERGENCY RESPONDER INFO</div>
+                                              <div class="title">\${vName}</div>
+                                              <div class="subtitle">
+                                                \${vPhone ? \`PHONE: \${vPhone}\` : 'NO PHONE'}
+                                                \${vPhone && vEmail ? ' &bull; ' : ''}
+                                                \${vEmail ? \`EMAIL: \${vEmail}\` : ''}
+                                              </div>
+                                              <div class="qr-container" style="position: relative;">
+                                                <img class="qr-img" src="\${qrUrl}" />
+                                                \${qrOverlayLogo && showQrOverlay ? \`
+                                                <div style="
+                                                  position: absolute;
+                                                  top: 50%;
+                                                  left: 50%;
+                                                  transform: translate(-50%, -50%);
+                                                  width: \${44 * (qrScale / 100)}px;
+                                                  height: \${44 * (qrScale / 100)}px;
+                                                  border-radius: 8px;
+                                                  background: white;
+                                                  border: 2px solid #cbd5e1;
+                                                  display: flex;
+                                                  align-items: center;
+                                                  justify-content: center;
+                                                  overflow: hidden;
+                                                  padding: 2px;
+                                                  box-shadow: 0 4px 6px -1px rgba(0,0,0,0.1);
+                                                ">
+                                                  <img src="\${qrOverlayLogo}" style="width: 100%; height: 100%; object-fit: cover; border-radius: 4.5px;" />
+                                                </div>
+                                                \` : ''}
+                                              </div>
+                                              <div class="footer">
+                                                SCAN WITH SMARTPHONE CAMERA TO SAVE CONTACT
+                                              </div>
+                                            </div>
+                                          </div>
+                                          <script>
+                                            window.onload = function() {
+                                              setTimeout(function() {
+                                                window.print();
+                                                setTimeout(function() {
+                                                  window.parent.document.body.removeChild(window.frameElement);
+                                                }, 100);
+                                              }, 500);
+                                            };
+                                          </script>
+                                        </body>
+                                      </html>
+                                    `);
+                                    doc.close();
+                                    addLog('info', `🖨️ Opened native browser dialog to print QR code card for "\${vName}".`);
+                                  }
+                                }
+                              }}
+                              className={`flex-1 bg-slate-950 hover:bg-slate-900 text-teal-400 hover:text-white border border-slate-800 hover:border-teal-500/40 font-bold text-[8px] py-1.5 rounded-lg uppercase tracking-wide cursor-pointer text-center transition-all flex items-center justify-center gap-1 ${
+                                qrPrintAllSelected && selectedContactIds.length === 0 ? 'opacity-40 cursor-not-allowed pointer-events-none' : ''
+                              }`}
+                              title={qrPrintAllSelected && selectedContactIds.length > 0 ? `Print all ${selectedContactIds.length} selected contacts as a batch layout.` : "Open a printer-ready card containing only the QR code and primary details on a single page."}
+                            >
+                              <Printer className="w-2.5 h-2.5 text-teal-400 shrink-0" />
+                              <span>{qrPrintAllSelected && selectedContactIds.length > 0 ? 'Print Batch' : 'Print QR'}</span>
+                            </button>
+                          </div>
+
+                          {/* Save as PDF Button */}
+                          <button
+                            type="button"
+                            onClick={() => handleSaveAsPDF(qrShareContact)}
+                            className="w-full bg-gradient-to-r from-teal-600 to-teal-500 hover:from-teal-500 hover:to-teal-400 text-slate-950 font-extrabold text-[8px] py-1.5 rounded-lg uppercase tracking-wide cursor-pointer text-center transition-all flex items-center justify-center gap-1.5 shadow-md active:scale-95"
+                            title="Generate and download a high-quality PDF page of the contact card containing the QR code and responder details."
+                          >
+                            <Download className="w-2.5 h-2.5 text-slate-950 shrink-0" />
+                            <span>Save as PDF</span>
+                          </button>
+
+                          {/* Share via Email Button */}
+                          <button
+                            type="button"
+                            id="share-via-email-btn"
+                            onClick={() => {
+                              const dynamicDownloadLink = `${window.location.origin}/api/vcard/download?name=${encodeURIComponent(qrShareContact.name)}&phone=${encodeURIComponent(qrShareContact.phone || '')}&email=${encodeURIComponent(qrShareContact.email || '')}`;
+                              
+                              const subject = encodeURIComponent(`Emergency Contact Details: ${qrShareContact.name}`);
+                              
+                              const bodyTxt = `Hello,
+
+Here are the emergency responder contact details for ${qrShareContact.name}:
+
+- Name: ${qrShareContact.name}
+- Phone: ${qrShareContact.phone || 'N/A'}
+- Email: ${qrShareContact.email || 'N/A'}
+
+You can import this responder record directly into your device's contacts app by clicking the secure download link below:
+
+👉 ${dynamicDownloadLink}
+
+Best regards,
+Nana SOS Rescue Suite`;
+
+                              const body = encodeURIComponent(bodyTxt);
+                              
+                              window.location.href = `mailto:?subject=${subject}&body=${body}`;
+                              addLog('success', `📧 Opened mail client to share emergency contact card for "${qrShareContact.name}".`);
+                            }}
+                            className="w-full bg-slate-950 hover:bg-slate-900 text-teal-400 hover:text-white border border-slate-800 hover:border-teal-500/40 font-bold text-[8px] py-1.5 rounded-lg uppercase tracking-wide cursor-pointer text-center transition-all flex items-center justify-center gap-1.5"
+                            title="Pre-compose an email with contact details and a direct vCard file download link."
+                          >
+                            <Mail className="w-2.5 h-2.5 text-teal-400 shrink-0" />
+                            <span>Share via Email</span>
+                          </button>
+
+                          {/* Print All Selected Contacts in bulk */}
+                          <button
+                            type="button"
+                            id="print-all-selected-btn"
+                            disabled={isPrintingAllSelected || selectedContactIds.length === 0}
+                            onClick={async () => {
+                              setIsPrintingAllSelected(true);
+                              addLog('info', `⏳ Gathering and processing ${selectedContactIds.length} contact card QR codes for bulk printing...`);
+                              try {
+                                const selectedContacts = contacts.filter(c => selectedContactIds.includes(c.id));
+                                
+                                // Map and fetch transparent or normal QRs
+                                let sizeParam = '400x400';
+                                if (qrPrintDpi === 'high') {
+                                  sizeParam = '1200x1200';
+                                } else if (qrPrintDpi === 'ultra') {
+                                  sizeParam = '2400x2400';
+                                }
+
+                                const qrDataList = await Promise.all(
+                                  selectedContacts.map(async (c) => {
+                                    const qrUrl = `https://api.qrserver.com/v1/create-qr-code/?size=${sizeParam}&color=${qrFgColor}&bgcolor=${qrBgColor}&data=${encodeURIComponent(
+                                      `BEGIN:VCARD\nVERSION:3.0\nFN:${c.name}\nTEL:${c.phone || ''}\nEMAIL:${c.email || ''}\nEND:VCARD`
+                                    )}`;
+                                    
+                                    if (qrBgTransparent) {
+                                      try {
+                                        const response = await fetch(qrUrl);
+                                        const blob = await response.blob();
+                                        const base64 = await new Promise<string>((res) => {
+                                          const reader = new FileReader();
+                                          reader.onloadend = () => res(reader.result as string);
+                                          reader.readAsDataURL(blob);
+                                        });
+                                        const transparentData = await makeQrTransparent(base64, qrBgColor);
+                                        return { contact: c, qrUrl: transparentData };
+                                      } catch (err) {
+                                        console.error("Failed model transparent conversions: ", err);
+                                        return { contact: c, qrUrl };
+                                      }
+                                    } else {
+                                      return { contact: c, qrUrl };
+                                    }
+                                  })
+                                );
+
+                                // Create hidden iframe for printing
+                                const iframe = document.createElement('iframe');
+                                iframe.style.position = 'fixed';
+                                iframe.style.right = '0';
+                                iframe.style.bottom = '0';
+                                iframe.style.width = '0';
+                                iframe.style.height = '0';
+                                iframe.style.border = '0';
+                                document.body.appendChild(iframe);
+
+                                const doc = iframe.contentWindow?.document || iframe.contentDocument;
+                                if (doc) {
+                                  const pagesHtml = qrDataList.map(({ contact: c, qrUrl }) => {
+                                    const vName = c.name;
+                                    const vPhone = c.phone || '';
+                                    const vEmail = c.email || '';
+                                    
+                                    return `
+                                      <div class="page">
+                                        <div class="card">
+                                          <div class="badge">EMERGENCY RESPONDER INFO</div>
+                                          <div class="title">${vName}</div>
+                                          <div class="subtitle">
+                                            ${vPhone ? `PHONE: ${vPhone}` : 'NO PHONE'}
+                                            ${vPhone && vEmail ? ' &bull; ' : ''}
+                                            ${vEmail ? `EMAIL: ${vEmail}` : ''}
+                                          </div>
+                                          <div class="qr-container">
+                                            <img class="qr-img" src="${qrUrl}" />
+                                            ${qrOverlayLogo && showQrOverlay ? `
+                                            <div style="
+                                              position: absolute;
+                                              top: 50%;
+                                              left: 50%;
+                                              transform: translate(-50%, -50%);
+                                              width: ${44 * (qrScale / 100)}px;
+                                              height: ${44 * (qrScale / 100)}px;
+                                              border-radius: 8px;
+                                              background: white;
+                                              border: 2px solid #cbd5e1;
+                                              display: flex;
+                                              align-items: center;
+                                              justify-content: center;
+                                              overflow: hidden;
+                                              padding: 2px;
+                                              box-shadow: 0 4px 6px -1px rgba(0,0,0,0.1);
+                                            ">
+                                              <img src="${qrOverlayLogo}" style="width: 100%; height: 100%; object-fit: cover; border-radius: 4.5px;" />
+                                            </div>
+                                            ` : ''}
+                                          </div>
+                                          <div class="footer">
+                                            SCAN WITH SMARTPHONE CAMERA TO SAVE CONTACT
+                                          </div>
+                                        </div>
+                                      </div>
+                                    `;
+                                  }).join('');
+
+                                  doc.write(`
+                                    <html>
+                                      <head>
+                                        <title>Print QR Codes - Batch</title>
+                                        <style>
+                                          @page {
+                                            size: portrait;
+                                            margin: 15mm;
+                                          }
+                                          body {
+                                            font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Helvetica, Arial, sans-serif;
+                                            background: white;
+                                            color: black;
+                                            margin: 0;
+                                            padding: 0;
+                                          }
+                                          .page {
+                                            display: flex;
+                                            flex-direction: column;
+                                            align-items: center;
+                                            justify-content: center;
+                                            height: 100vh;
+                                            box-sizing: border-box;
+                                            page-break-after: always;
+                                            break-after: page;
+                                          }
+                                          .page:last-child {
+                                            page-break-after: avoid;
+                                            break-after: avoid;
+                                          }
+                                          .card {
+                                            border: 2px solid #e1e8f0;
+                                            border-radius: 20px;
+                                            padding: 40px;
+                                            display: inline-block;
+                                            text-align: center;
+                                            width: ${420 * (qrScale / 100)}px;
+                                            max-width: 90%;
+                                            box-shadow: 0 10px 15px -3px rgba(0, 0, 0, 0.05);
+                                            background: white;
+                                            margin: auto;
+                                          }
+                                          .badge {
+                                            background-color: #f1f5f9;
+                                            color: #475569;
+                                            font-size: 10px;
+                                            font-weight: 700;
+                                            padding: 6px 12px;
+                                            border-radius: 20px;
+                                            display: inline-block;
+                                            margin-bottom: 20px;
+                                            text-transform: uppercase;
+                                            letter-spacing: 1px;
+                                          }
+                                          .title {
+                                            font-size: 26px;
+                                            font-weight: 800;
+                                            margin: 0 0 8px 0;
+                                            color: #0f172a;
+                                          }
+                                          .subtitle {
+                                            font-size: 13px;
+                                            color: #64748b;
+                                            margin: 0 0 30px 0;
+                                            font-family: monospace;
+                                          }
+                                          .qr-container {
+                                            margin: 20px auto;
+                                            padding: 20px;
+                                            border: 2px dashed #0ea5e9;
+                                            border-radius: 16px;
+                                            display: inline-block;
+                                            background: #f8fafc;
+                                            position: relative;
+                                          }
+                                          .qr-img {
+                                            width: ${240 * (qrScale / 100)}px;
+                                            height: ${240 * (qrScale / 100)}px;
+                                            display: block;
+                                            ${getPrintBorderStyles(qrPrintBorder, qrPrintBorderWidth, qrBorderPreset)}
+                                          }
+                                          .footer {
+                                            font-size: 11px;
+                                            color: #94a3b8;
+                                            margin: 25px 0 0 0;
+                                            text-transform: uppercase;
+                                            letter-spacing: 0.15em;
+                                            font-weight: 600;
+                                          }
+                                        </style>
+                                      </head>
+                                      <body>
+                                        ${pagesHtml}
+                                        <script>
+                                          window.onload = function() {
+                                            setTimeout(function() {
+                                              window.print();
+                                              setTimeout(function() {
+                                                window.parent.document.body.removeChild(window.frameElement);
+                                              }, 100);
+                                            }, 500);
+                                          };
+                                        </script>
+                                      </body>
+                                    </html>
+                                  `);
+                                  doc.close();
+                                  addLog('success', `🖨️ Opened batch print preview window for ${selectedContacts.length} emergency contacts.`);
+                                }
+                              } catch (error) {
+                                console.error("Batch print error: ", error);
+                                addLog('warning', "⚠️ Bulk printing encountered a network or render error.");
+                              } finally {
+                                setIsPrintingAllSelected(false);
+                              }
+                            }}
+                            className={`w-full font-bold text-[8px] py-1.5 rounded-lg uppercase tracking-wide cursor-pointer transition-all flex items-center justify-center gap-1.5 ${
+                              selectedContactIds.length > 0 
+                                ? 'bg-emerald-900/40 hover:bg-emerald-950 border border-emerald-800 hover:border-emerald-500/50 text-emerald-400 hover:text-white shadow-lg' 
+                                : 'bg-slate-950 text-slate-600 border border-slate-900 cursor-not-allowed opacity-50'
+                            }`}
+                            title={selectedContactIds.length > 0 ? "Print all selected contact QR cards as a multi-page document." : "Select contacts using list checkboxes first to use batch printing."}
+                          >
+                            <Printer className="w-2.5 h-2.5 shrink-0" />
+                            <span>{isPrintingAllSelected ? "Printing Batch..." : `Print Batch (${selectedContactIds.length})`}</span>
+                          </button>
+
+                          <button
+                            type="button"
+                            onClick={() => {
+                              if (window.confirm("⚠️ DANGER ZONE: Are you sure you want to permanently delete ALL emergency contact records from your app? This action is absolutely irreversible!")) {
+                                setContacts([]);
+                                addLog('warning', `🔥 Permanently purged all contacts from the active emergency database.`);
+                                setQrShareContact(null);
+                              }
+                            }}
+                            className="w-full bg-red-950/40 hover:bg-red-900/60 text-red-400 hover:text-white border border-red-900/30 hover:border-red-500/40 font-bold text-[8px] py-1.5 rounded-lg uppercase tracking-wide cursor-pointer text-center transition-all flex items-center justify-center gap-1.5"
+                            title="Irreversibly delete all existing emergency contact records."
+                          >
+                            <Trash2 className="w-2.5 h-2.5 text-red-500 shrink-0" />
+                            <span>Delete All</span>
+                          </button>
 
                           <button
                             type="button"

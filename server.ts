@@ -130,6 +130,26 @@ async function startServer() {
     }
   });
 
+  // Dynamic vCard download route for pre-composed emails
+  app.get("/api/vcard/download", (req, res) => {
+    try {
+      const name = (req.query.name as string) || "Emergency_Contact";
+      const phone = (req.query.phone as string) || "";
+      const email = (req.query.email as string) || "";
+      
+      const vcardText = `BEGIN:VCARD\nVERSION:3.0\nFN:${name}\nTEL:${phone}\nEMAIL:${email}\nEND:VCARD`;
+      
+      const sanitizedFilename = name.replace(/[^a-zA-Z0-9_-]/g, "_") || "contact";
+      
+      res.setHeader("Content-Type", "text/vcard; charset=utf-8");
+      res.setHeader("Content-Disposition", `attachment; filename="${sanitizedFilename}.vcf"`);
+      res.send(vcardText);
+    } catch (error: any) {
+      console.error("Error generating vCard dynamic file:", error);
+      res.status(500).send("Internal Server Error generating vCard file");
+    }
+  });
+
   // Vite middleware for development
   if (process.env.NODE_ENV !== "production") {
     const vite = await createViteServer({

@@ -25,3 +25,115 @@ body {
   }
 }
 
+@keyframes pulsingBorder {
+  0%, 100% {
+    border-color: #14b8a6; /* teal-500 */
+    box-shadow: 0 0 8px rgba(20, 184, 166, 0.3);
+  }
+  50% {
+    border-color: #f59e0b; /* amber-500 */
+    box-shadow: 0 0 14px rgba(245, 158, 11, 0.5);
+  }
+}
+
+@keyframes shadowExpansion {
+  0%, 100% {
+    box-shadow: 0 0 8px rgba(20, 184, 166, 0.25);
+  }
+  50% {
+    box-shadow: 0 0 22px rgba(20, 184, 166, 0.65), 0 0 10px rgba(20, 184, 166, 0.3);
+  }
+}
+
+#contact-qr-share-modal .qr-container.pulsing-border:focus {
+  animation: pulsingBorder 2.5s infinite ease-in-out;
+  outline: none;
+}
+
+#contact-qr-share-modal .qr-container.shadow-expansion:focus,
+#contact-qr-share-modal .qr-container:focus {
+  animation: shadowExpansion 2s infinite ease-in-out;
+  outline: none;
+}
+
+.highlight-border {
+  outline: 3px solid var(--qr-border-color, #14b8a6) !important;
+  outline-offset: 3px;
+  box-shadow: 0 0 20px rgba(20, 184, 166, 0.5) !important;
+}
+
+.border-preset-grooved {
+  border-style: groove !important;
+  border-width: 4px !important;
+  border-color: var(--qr-border-color, #14b8a6) !important;
+}
+
+.border-preset-double {
+  border-style: double !important;
+  border-width: 6px !important;
+  border-color: var(--qr-border-color, #14b8a6) !important;
+}
+
+/* Glowing Scan Line Animation Keyframes */
+@keyframes qrScanEffect {
+  0% {
+    top: 0%;
+    opacity: 0;
+  }
+  15%, 85% {
+    opacity: 1;
+  }
+  100% {
+    top: 100%;
+    opacity: 0;
+  }
+}
+
+/* Subtle scan-effect glowing bar when qr-container has scan-effect class and is focused */
+#contact-qr-share-modal .qr-container.scan-effect:focus::after,
+#contact-qr-share-modal .qr-container.scan-effect:focus-within::after {
+  content: '';
+  position: absolute;
+  left: 0;
+  right: 0;
+  height: 2px;
+  background: linear-gradient(to right, transparent, var(--qr-border-color, #14b8a6), transparent);
+  box-shadow: 0 0 8px var(--qr-border-color, #14b8a6), 0 0 14px var(--qr-border-color, #14b8a6);
+  pointer-events: none;
+  z-index: 20;
+  animation: qrScanEffect 2.8s infinite linear;
+}
+
+/* Rotating Border Glow Animation Keyframes */
+@keyframes qrGlowCycleWithVar {
+  0%, 100% {
+    box-shadow: 0 0 6px rgba(20, 184, 166, 0.15), inset 0 0 4px rgba(20, 184, 166, 0.05);
+    border-color: rgba(20, 184, 166, 0.25);
+  }
+  50% {
+    box-shadow: 0 0 20px var(--qr-border-color, #14b8a6), inset 0 0 12px rgba(20, 184, 166, 0.15);
+    border-color: var(--qr-border-color, #14b8a6);
+  }
+}
+
+#contact-qr-share-modal .qr-container.glow-cycle {
+  animation: qrGlowCycleWithVar 3.5s infinite ease-in-out;
+}
+
+/* Custom Border Pulse Glow Animation */
+@keyframes qrBorderPulseGlow {
+  0%, 100% {
+    box-shadow: 0 0 calc(var(--pulse-intensity, 5) * 1.5px) rgba(20, 184, 166, 0.2), inset 0 0 4px rgba(20, 184, 166, 0.1);
+    border-color: rgba(20, 184, 166, 0.4);
+  }
+  50% {
+    box-shadow: 0 0 calc(var(--pulse-intensity, 5) * 5.6px) var(--qr-border-color, #14b8a6), inset 0 0 calc(var(--pulse-intensity, 5) * 3px) rgba(20, 184, 166, 0.4);
+    border-color: var(--qr-border-color, #14b8a6);
+  }
+}
+
+#contact-qr-share-modal .qr-container.border-pulse-glow {
+  animation: qrBorderPulseGlow var(--pulse-speed, 1.6s) infinite ease-in-out !important;
+}
+
+
