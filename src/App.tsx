@@ -31,6 +31,7 @@ import EmergencySubPage from './components/EmergencySubPage';
 import RedAlertSubPage from './components/RedAlertSubPage';
 import ReceiveEmergenciesSubPage from './components/ReceiveEmergenciesSubPage';
 import DeveloperConsole from './components/DeveloperConsole';
+import UserGuideModal from './components/UserGuideModal';
 import {
   EMERGENCY_PALETTES,
   DEFAULT_CONTACTS,
@@ -46,6 +47,7 @@ export default function App() {
   const [deviceMode, setDeviceMode] = useState<DeviceMode>(DeviceMode.ANDROID);
   const [currentScreen, setCurrentScreen] = useState<ScreenType>(ScreenType.HOME);
   const [language, setLanguage] = useState<string>('en');
+  const [isUserGuideOpen, setIsUserGuideOpen] = useState<boolean>(false);
 
   // Installation states
   const [hasCompletedPrevCheck, setHasCompletedPrevCheck] = useState(false);
@@ -3363,8 +3365,8 @@ export default function App() {
                         <div className="flex items-center gap-2">
                           <button
                             onClick={() => {
-                              addLog('info', 'Opened home guide: Nana SOS protocol manuals.');
-                              alert('NANA SOS PROTOCOLS:\n\n1. Assault / Intruder: Activates Wi-Fi Wifi & Ble passive trackers to scan local mac IDs + double interval audio streams to contacts list.\n\n2. Timed Red Alert: Double action safe-word input with prompt beeps.\n\n3. Memory: Scans system memory, creates organized unbatched directories for SMS matches.');
+                              setIsUserGuideOpen(true);
+                              addLog('info', 'Opened home guide: Multi-lingual Interactive visual guide.');
                             }}
                             className="bg-slate-850 p-1 rounded-md text-slate-400 hover:text-white border border-slate-800"
                             title="Documentation Guide"
@@ -9069,6 +9071,11 @@ Nana SOS Rescue Suite`;
       </div>
     </div>
   )}
+
+  <UserGuideModal
+    isOpen={isUserGuideOpen}
+    onClose={() => setIsUserGuideOpen(false)}
+  />
 
 </div>
   );
