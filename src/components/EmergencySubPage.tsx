@@ -82,6 +82,7 @@ export default function EmergencySubPage({
   const [simulatedPhotosSent, setSimulatedPhotosSent] = useState<string[]>([]);
   const [simulatedAudioStatus, setSimulatedAudioStatus] = useState<string>('');
   const [sirenEnabled, setSirenEnabled] = useState(false);
+  const [inviteStatus, setInviteStatus] = useState<'idle' | 'sending' | 'sent'>('idle');
 
   // Voice Memo recording states and refs
   const [isRecording, setIsRecording] = useState(false);
@@ -361,6 +362,31 @@ export default function EmergencySubPage({
     setCopiedLink(true);
     addLog('info', '📋 Live GPS sharing token link copied to device clipboard.');
     setTimeout(() => setCopiedLink(false), 2000);
+  };
+
+  const handleSendInviteSMS = () => {
+    if (contacts.length === 0) {
+      addLog('warning', '⚠️ Cannot broadcast: Respondent list is empty. Add contacts first!');
+      return;
+    }
+    setInviteStatus('sending');
+    const appUrl = window.location.origin || 'https://nanasos.app';
+    const locationUrl = `https://maps.google.com/?q=${gps.lat},${gps.lng}`;
+    const smsMessage = `🚨 NANA SOS Live Location: I am sharing my position: ${locationUrl} (Lat: ${gps.lat.toFixed(6)}, Lng: ${gps.lng.toFixed(6)}). Please download Nana SOS Distress Tracker to monitor my status live: ${appUrl}`;
+
+    addLog('info', `📡 [SMS Invite Engine] Broadcasting live location & download link to ${contacts.length} registered contacts...`);
+
+    setTimeout(() => {
+      contacts.forEach((contact) => {
+        addLog(
+          'success',
+          `📲 [SMS Invite Dispatched] Sent text to ${contact.name} (${contact.phone || 'WhatsApp'}): "${smsMessage}"`
+        );
+      });
+      setInviteStatus('sent');
+      addLog('success', `✅ Completed SMS invite dispatch. ${contacts.length} contacts notified with live GPS and App download links.`);
+      setTimeout(() => setInviteStatus('idle'), 4000);
+    }, 1200);
   };
 
   const triggerSOS = () => {
@@ -861,6 +887,64 @@ export default function EmergencySubPage({
                   Temporary public live trace is active. Respondents receive accurate 3D updates over safe sockets.
                 </p>
               </div>
+            )}
+          </div>
+
+          {/* App Invite & GPS Location SMS Block */}
+          <div className="bg-slate-950/80 border border-slate-800 p-3.5 rounded-xl space-y-3">
+            <div className="flex flex-col">
+              <span className="text-xs font-bold text-slate-200 uppercase tracking-wide flex items-center gap-1.5">
+                <Users className="w-3.5 h-3.5 text-amber-500" />
+                App Invite & GPS SMS Broadcast
+              </span>
+              <span className="text-[9px] text-slate-400 leading-tight mt-0.5">
+                Instantly broadcast your live GPS coordinates alongside a direct invite link to download the Nana SOS app to your registered contacts via SMS.
+              </span>
+            </div>
+
+            <div className="bg-slate-900/60 p-2.5 rounded-lg border border-slate-800 space-y-2">
+              <div className="flex justify-between items-center">
+                <span className="text-[8px] uppercase font-black tracking-wider text-amber-500">MESSAGE PREVIEW</span>
+                <span className="text-[8px] font-mono text-zinc-500">{contacts.length} recipient(s)</span>
+              </div>
+              <p className="text-[9px] font-mono text-zinc-300 bg-slate-950 p-2 rounded border border-slate-850 leading-relaxed break-all">
+                🚨 NANA SOS Live Location: I am sharing my position: <span className="text-emerald-400 font-bold underline">https://maps.google.com/?q={gps.lat.toFixed(6)},{gps.lng.toFixed(6)}</span> (Lat: {gps.lat.toFixed(4)}, Lng: {gps.lng.toFixed(4)}). Please download Nana SOS Distress Tracker to monitor my status live: <span className="text-amber-400 font-bold underline">{window.location.origin}</span>
+              </p>
+            </div>
+
+            <button
+              onClick={handleSendInviteSMS}
+              disabled={inviteStatus === 'sending' || contacts.length === 0}
+              className={`w-full text-[10px] font-black uppercase py-2.5 rounded-lg flex items-center justify-center gap-1.5 transition-all cursor-pointer select-none ${
+                inviteStatus === 'sent'
+                  ? 'bg-emerald-600 hover:bg-emerald-700 text-white border border-emerald-500'
+                  : inviteStatus === 'sending'
+                  ? 'bg-amber-600/50 text-amber-200 border border-amber-500/30 animate-pulse'
+                  : 'bg-amber-550 hover:bg-amber-600 text-slate-950 font-bold'
+              }`}
+            >
+              {inviteStatus === 'sent' ? (
+                <>
+                  <CheckCircle className="w-3.5 h-3.5 animate-bounce" />
+                  Invite Dispatched Successfully!
+                </>
+              ) : inviteStatus === 'sending' ? (
+                <>
+                  <span className="w-3 h-3 border-2 border-white border-t-transparent rounded-full animate-spin" />
+                  Broadcasting Invite and Location...
+                </>
+              ) : (
+                <>
+                  <Users className="w-3.5 h-3.5" />
+                  Broadcast Invite & Location to Contacts
+                </>
+              )}
+            </button>
+            
+            {contacts.length === 0 && (
+              <p className="text-[8.5px] text-red-400 text-center italic">
+                ⚠️ No respondent contacts registered. Please add contacts in the "Settings" tab first.
+              </p>
             )}
           </div>
 

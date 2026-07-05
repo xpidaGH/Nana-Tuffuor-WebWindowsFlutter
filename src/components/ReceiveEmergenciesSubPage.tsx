@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useState, useEffect, useRef } from 'react';
 import { HelpCircle, Folder, FileText, ChevronRight, ChevronDown, Phone, Map, Shield, PlayCircle, ToggleRight, XCircle, FileImage, Volume, Navigation, History, Clock, Trash2, ShieldAlert } from 'lucide-react';
 import MapContainer from './MapContainer';
 import { FileItem, RecentAlert } from '../types';
@@ -34,7 +34,101 @@ export default function ReceiveEmergenciesSubPage({
   const [showMapModal, setShowMapModal] = useState(false);
   const [showHistoryMapModal, setShowHistoryMapModal] = useState(false);
   const [showHelp, setShowHelp] = useState(false);
-  const [activeViewTab, setActiveViewTab] = useState<'incoming' | 'history'>('incoming');
+  const [activeViewTab, setActiveViewTab] = useState<'incoming' | 'history' | 'macrodroid'>('incoming');
+
+  // Silent Mode Override Alarm States
+  const [isAlarmActive, setIsAlarmActive] = useState(false);
+  const [simulatedChannel, setSimulatedChannel] = useState<'SMS' | 'WhatsApp' | 'Email'>('SMS');
+  const [simulatedContact, setSimulatedContact] = useState<string>('Nana Boateng');
+  const [customMsg, setCustomMsg] = useState<string>('🚨 NANA SOS: Distress Alert Triggered. Extreme emergency. Please respond immediately!');
+
+  const audioCtxRef = useRef<AudioContext | null>(null);
+  const sirenOscRef = useRef<OscillatorNode | null>(null);
+  const sirenGainRef = useRef<GainNode | null>(null);
+  const sweepIntervalRef = useRef<any>(null);
+
+  // Clean up alarm siren on unmount
+  useEffect(() => {
+    return () => {
+      stopSiren();
+    };
+  }, []);
+
+  const startSiren = () => {
+    try {
+      stopSiren(); // Prevent multi-trigger leakage
+      const AudioContextClass = window.AudioContext || (window as any).webkitAudioContext;
+      if (!AudioContextClass) return;
+
+      const ctx = new AudioContextClass();
+      audioCtxRef.current = ctx;
+
+      const osc = ctx.createOscillator();
+      const gain = ctx.createGain();
+
+      osc.type = 'sawtooth';
+      osc.frequency.value = 850;
+
+      // Create a high-low warble siren sweep
+      let high = true;
+      const sweep = () => {
+        if (!osc || ctx.state === 'closed') return;
+        osc.frequency.setValueAtTime(high ? 1000 : 650, ctx.currentTime);
+        osc.frequency.exponentialRampToValueAtTime(high ? 650 : 1000, ctx.currentTime + 0.5);
+        high = !high;
+      };
+
+      sweep();
+      sweepIntervalRef.current = setInterval(sweep, 500);
+
+      osc.connect(gain);
+      gain.connect(ctx.destination);
+      gain.gain.setValueAtTime(0.65, ctx.currentTime);
+
+      osc.start();
+
+      sirenOscRef.current = osc;
+      sirenGainRef.current = gain;
+    } catch (e) {
+      console.error('Failed to start loop alarm:', e);
+    }
+  };
+
+  const stopSiren = () => {
+    if (sweepIntervalRef.current) {
+      clearInterval(sweepIntervalRef.current);
+      sweepIntervalRef.current = null;
+    }
+    try {
+      if (sirenOscRef.current) {
+        sirenOscRef.current.stop();
+        sirenOscRef.current.disconnect();
+        sirenOscRef.current = null;
+      }
+      if (sirenGainRef.current) {
+        sirenGainRef.current.disconnect();
+        sirenGainRef.current = null;
+      }
+      if (audioCtxRef.current && audioCtxRef.current.state !== 'closed') {
+        audioCtxRef.current.close();
+        audioCtxRef.current = null;
+      }
+    } catch (e) {
+      console.error('Failed to stop loop alarm:', e);
+    }
+  };
+
+  const triggerSimulation = () => {
+    addLog('alert', `⚡ SILENT OVERRIDE TRIGGERED: Received emergency ${simulatedChannel} from ${simulatedContact}. Bypassing mute and sounding alarm!`);
+    setIsAlarmActive(true);
+    startSiren();
+  };
+
+  const dismissAlarm = () => {
+    setIsAlarmActive(false);
+    stopSiren();
+    addLog('success', '🔕 Continuous emergency alarm dismissed and muted.');
+  };
 
   // Folder tree expansion tracking
   const [expandedFolders, setExpandedFolders] = useState<{ [key: string]: boolean }>({
@@ -221,30 +315,41 @@ export default function ReceiveEmergenciesSubPage({
       <div className="flex gap-1.5 mb-3 bg-slate-950 p-1 rounded-xl border border-slate-850/80">
         <button
           onClick={() => setActiveViewTab('incoming')}
-          className={`flex-1 flex items-center justify-center gap-1.5 py-2 px-2.5 text-[10px] font-black uppercase tracking-wider rounded-lg transition-all cursor-pointer ${
+          className={`flex-1 flex items-center justify-center gap-1.5 py-2 px-1 text-[9px] font-black uppercase tracking-wider rounded-lg transition-all cursor-pointer ${
             activeViewTab === 'incoming'
               ? 'bg-slate-900 text-emerald-400 border border-slate-800 shadow'
               : 'text-zinc-500 hover:text-slate-300'
           }`}
         >
           <Shield className="w-3.5 h-3.5" />
-          Incoming Targets
+          Incoming
         </button>
         <button
           onClick={() => setActiveViewTab('history')}
-          className={`flex-1 flex items-center justify-center gap-1.5 py-2 px-2.5 text-[10px] font-black uppercase tracking-wider rounded-lg transition-all cursor-pointer ${
+          className={`flex-1 flex items-center justify-center gap-1.5 py-2 px-1 text-[9px] font-black uppercase tracking-wider rounded-lg transition-all cursor-pointer ${
             activeViewTab === 'history'
               ? 'bg-slate-900 text-emerald-400 border border-slate-800 shadow'
               : 'text-zinc-500 hover:text-slate-300'
           }`}
         >
           <History className="w-3.5 h-3.5" />
-          Recent Alerts
+          History
+        </button>
+        <button
+          onClick={() => setActiveViewTab('macrodroid')}
+          className={`flex-1 flex items-center justify-center gap-1.5 py-2 px-1 text-[9px] font-black uppercase tracking-wider rounded-lg transition-all cursor-pointer ${
+            activeViewTab === 'macrodroid'
+              ? 'bg-slate-900 text-emerald-400 border border-slate-800 shadow'
+              : 'text-zinc-500 hover:text-slate-300'
+          }`}
+        >
+          <Volume className="w-3.5 h-3.5" />
+          Silent Override
         </button>
       </div>
 
       {/* Tab Contents */}
-      {activeViewTab === 'incoming' ? (
+      {activeViewTab === 'incoming' && (
         <div className="flex-1 min-h-0 flex flex-col gap-3 overflow-y-auto mb-3">
           {/* Memory Tree View */}
           <div className="bg-slate-950/85 border border-slate-800 h-[120px] rounded-xl p-3 flex flex-col">
@@ -265,9 +370,18 @@ export default function ReceiveEmergenciesSubPage({
 
           {/* SOS Senders list */}
           <div className="bg-slate-950/45 border border-slate-800 p-3 rounded-xl flex-1 flex flex-col min-h-[140px]">
-            <span className="text-[9px] uppercase font-black tracking-wider text-slate-500 mb-2 block">
-              Select Incoming SOS Signal
-            </span>
+            <div className="flex items-center justify-between mb-2">
+              <span className="text-[9px] uppercase font-black tracking-wider text-slate-500 block">
+                Select Incoming SOS Signal
+              </span>
+              <button
+                onClick={triggerSimulation}
+                className="text-[8px] font-bold text-rose-400 bg-rose-950/40 hover:bg-rose-950 border border-rose-900/40 px-2 py-0.5 rounded cursor-pointer transition-colors"
+                title="Test continuous siren loop bypass"
+              >
+                ⚠️ Sim Alarm Override
+              </button>
+            </div>
             <div className="flex-1 overflow-y-auto space-y-2 pr-1">
               {sosSenders.length === 0 ? (
                 <div className="text-[10px] text-zinc-500 italic text-center py-10">Waiting for simulated incoming SOS notifications...</div>
@@ -301,7 +415,9 @@ export default function ReceiveEmergenciesSubPage({
             </div>
           </div>
         </div>
-      ) : (
+      )}
+
+      {activeViewTab === 'history' && (
         /* Recent Alerts Historical Timeline Tab View */
         <div className="flex-1 min-h-0 flex flex-col bg-slate-950/45 border border-slate-800 p-3 rounded-xl mb-3">
           <div className="flex justify-between items-center mb-2">
@@ -389,6 +505,106 @@ export default function ReceiveEmergenciesSubPage({
                 ))}
               </div>
             )}
+          </div>
+        </div>
+      )}
+
+      {activeViewTab === 'macrodroid' && (
+        <div className="flex-1 min-h-0 flex flex-col gap-3 overflow-y-auto mb-3 bg-slate-950/40 p-3 rounded-xl border border-slate-800 scrollbar-thin">
+          <div className="flex items-center gap-2 mb-1">
+            <Volume className="w-4 h-4 text-emerald-400 animate-pulse" />
+            <h3 className="text-xs font-black uppercase text-slate-200 tracking-wider">Silent Mode Override Automation</h3>
+          </div>
+          <p className="text-[10px] text-zinc-400 leading-relaxed">
+            By default, mobile devices on silent or DND (Do Not Disturb) will mute incoming alarms. You can use native automation engines like <strong className="text-emerald-400">MacroDroid</strong>, <strong className="text-emerald-400">Tasker</strong>, or <strong className="text-emerald-400">iOS Shortcuts</strong> to override silent mode and sound a continuous alarm.
+          </p>
+
+          {/* Guide Steps */}
+          <div className="space-y-2.5 mt-1">
+            <div className="bg-slate-900/90 border border-slate-800 p-2.5 rounded-lg">
+              <div className="flex items-center gap-2 mb-1.5">
+                <span className="w-4 h-4 bg-slate-950 text-emerald-400 rounded-full flex items-center justify-center font-mono font-bold text-[9px] border border-slate-800">1</span>
+                <span className="text-[11px] font-bold text-slate-200">Configure Trigger (SMS/WhatsApp/Email)</span>
+              </div>
+              <p className="text-[9.5px] text-slate-400 leading-normal pl-6">
+                In MacroDroid, add a new Trigger for <strong className="text-slate-300">Device Events &rarr; Notification Received</strong> (for WhatsApp/Email) or <strong className="text-slate-300">Call/SMS &rarr; SMS Received</strong>. Filter message text to match <code className="bg-slate-950 px-1 py-0.5 rounded text-rose-400 font-mono">NANA SOS</code> or other distress safe words.
+              </p>
+            </div>
+
+            <div className="bg-slate-900/90 border border-slate-800 p-2.5 rounded-lg">
+              <div className="flex items-center gap-2 mb-1.5">
+                <span className="w-4 h-4 bg-slate-950 text-emerald-400 rounded-full flex items-center justify-center font-mono font-bold text-[9px] border border-slate-800">2</span>
+                <span className="text-[11px] font-bold text-slate-200">Set Silent-Bypass Actions</span>
+              </div>
+              <p className="text-[9.5px] text-slate-400 leading-normal pl-6 space-y-1">
+                Add these Actions in sequence to override device restrictions:
+                <br />• <strong>Volume Change</strong>: Maximize <span className="text-slate-300">Media</span> and <span className="text-slate-300">Alarm</span> volume streams to 100%.
+                <br />• <strong>Priority/Mute Settings</strong>: Disable Silent/Vibrate mode or toggle DND override.
+                <br />• <strong>Play Sound</strong>: Select a loud looping siren sound file.
+              </p>
+            </div>
+
+            <div className="bg-slate-900/90 border border-slate-800 p-2.5 rounded-lg">
+              <div className="flex items-center gap-2 mb-1.5">
+                <span className="w-4 h-4 bg-slate-950 text-emerald-400 rounded-full flex items-center justify-center font-mono font-bold text-[9px] border border-slate-800">3</span>
+                <span className="text-[11px] font-bold text-slate-200">Simulate Continuous Alarm Loop</span>
+              </div>
+              <p className="text-[9.5px] text-slate-400 leading-normal pl-6">
+                To test your rules, trigger the local bypass simulator below. This will bypass browser silences and loop a tactical siren continuously until you click the screen's prominent dismiss button.
+              </p>
+            </div>
+          </div>
+
+          {/* Interactive Simulation Dashboard */}
+          <div className="bg-slate-900 border border-emerald-950 p-3 rounded-lg mt-2">
+            <span className="text-[9.5px] font-extrabold uppercase tracking-widest text-emerald-400 block mb-2">
+              🚨 Bypassing & Alarm Loop Test Unit
+            </span>
+
+            <div className="grid grid-cols-2 gap-2 mb-3">
+              <div>
+                <label className="text-[8px] uppercase font-bold text-slate-400 block mb-1">Simulated Channel</label>
+                <select
+                  value={simulatedChannel}
+                  onChange={(e) => setSimulatedChannel(e.target.value as any)}
+                  className="w-full bg-slate-950 text-slate-200 border border-slate-800 rounded px-2 py-1 text-[10px] focus:outline-none focus:border-emerald-500"
+                >
+                  <option value="SMS">SMS Message</option>
+                  <option value="WhatsApp">WhatsApp Alert</option>
+                  <option value="Email">Emergency Email</option>
+                </select>
+              </div>
+
+              <div>
+                <label className="text-[8px] uppercase font-bold text-slate-400 block mb-1">Sender Profile</label>
+                <select
+                  value={simulatedContact}
+                  onChange={(e) => setSimulatedContact(e.target.value)}
+                  className="w-full bg-slate-950 text-slate-200 border border-slate-800 rounded px-2 py-1 text-[10px] focus:outline-none focus:border-emerald-500"
+                >
+                  <option value="Nana Boateng">Nana Boateng (Trusted Friend)</option>
+                  <option value="Dr. Amma Mensah">Dr. Amma Mensah (Physician)</option>
+                  <option value="Security Control Post">Security Control Post (Campus Patrol)</option>
+                </select>
+              </div>
+            </div>
+
+            <div className="mb-3">
+              <label className="text-[8px] uppercase font-bold text-slate-400 block mb-1">Message Payload</label>
+              <textarea
+                value={customMsg}
+                onChange={(e) => setCustomMsg(e.target.value)}
+                className="w-full bg-slate-950 text-slate-200 border border-slate-800 rounded p-1.5 text-[9.5px] h-11 focus:outline-none focus:border-emerald-500 resize-none font-mono"
+              />
+            </div>
+
+            <button
+              onClick={triggerSimulation}
+              className="w-full bg-rose-600 hover:bg-rose-700 text-white font-black text-[10px] py-2.5 rounded-lg uppercase tracking-wider shadow flex items-center justify-center gap-1.5 transition-all cursor-pointer"
+            >
+              <Volume className="w-3.5 h-3.5 animate-bounce" />
+              Trigger Silent-Override Alarm Loop
+            </button>
           </div>
         </div>
       )}
@@ -513,7 +729,7 @@ export default function ReceiveEmergenciesSubPage({
 
       {/* Page Action rows */}
       <div className="mt-auto pt-4 border-t border-slate-800 flex gap-2.5 bg-slate-900">
-        {activeViewTab === 'incoming' ? (
+        {activeViewTab === 'incoming' && (
           <>
             <button
               onClick={handleCallCollect}
@@ -532,7 +748,8 @@ export default function ReceiveEmergenciesSubPage({
               <span>Google Map</span>
             </button>
           </>
-        ) : (
+        )}
+        {activeViewTab === 'history' && (
           <button
             onClick={handleShowHistoryMap}
             disabled={selectedHistoryIdx === null || !currentSelectedHistory?.gps}
@@ -542,6 +759,15 @@ export default function ReceiveEmergenciesSubPage({
             <span>Map History Trace</span>
           </button>
         )}
+        {activeViewTab === 'macrodroid' && (
+          <button
+            onClick={triggerSimulation}
+            className="flex-1 bg-rose-600 hover:bg-rose-700 text-white font-extrabold text-xs py-3 px-3 rounded-xl flex items-center justify-center gap-1.5 shadow active:scale-[0.98] transition-all cursor-pointer animate-pulse"
+          >
+            <Volume className="w-3.5 h-3.5" />
+            <span>Trigger Simulation</span>
+          </button>
+        )}
         <button
           onClick={onBack}
           className="bg-slate-800 hover:bg-slate-700 text-slate-200 font-bold text-xs py-3 px-3.5 rounded-xl border border-slate-700 transition cursor-pointer"
@@ -549,6 +775,68 @@ export default function ReceiveEmergenciesSubPage({
           {t('back')}
         </button>
       </div>
+
+      {/* 🚨 CRITICAL LOOP ALARM EMERGENCY OVERLAY POPUP */}
+      {isAlarmActive && (
+        <div className="absolute inset-0 bg-rose-950/95 backdrop-blur-md z-50 flex flex-col items-center justify-center p-6 text-center animate-[fadeIn_0.15s_ease-out]">
+          <div className="relative mb-6">
+            <div className="absolute inset-0 bg-red-600 rounded-full animate-ping opacity-75"></div>
+            <div className="w-20 h-20 bg-red-600 rounded-full flex items-center justify-center border-2 border-white text-white shadow-2xl relative">
+              <ShieldAlert className="w-10 h-10 text-white" />
+            </div>
+          </div>
+
+          <h3 className="text-xl font-black text-white uppercase tracking-widest animate-pulse">
+            🚨 SOS EMERGENCY DETECTED 🚨
+          </h3>
+          <p className="text-[11px] text-rose-300 font-mono mt-1 uppercase tracking-wider font-extrabold">
+            Silent-Mode Bypass Alarm Active & Looping Continuous Siren
+          </p>
+
+          <div className="my-5 bg-slate-950 border-2 border-red-500/50 p-4 rounded-xl max-w-sm text-xs shadow-xl w-full">
+            <div className="flex justify-between items-center mb-1 bg-rose-950/50 px-2 py-1 rounded">
+              <span className="text-[9px] uppercase font-black font-mono text-rose-400">Channel: {simulatedChannel}</span>
+              <span className="text-[9px] uppercase font-mono text-emerald-400 font-bold">STATUS: OVERRIDDEN</span>
+            </div>
+
+            <div className="text-left space-y-2 mt-2">
+              <div className="flex justify-between text-[11px] border-b border-slate-900 pb-1">
+                <span className="text-zinc-500 font-bold">Contact Name:</span>
+                <span className="text-white font-extrabold">{simulatedContact}</span>
+              </div>
+              <div className="flex justify-between text-[11px] border-b border-slate-900 pb-1">
+                <span className="text-zinc-500 font-bold">Sender Phone:</span>
+                <span className="text-emerald-400 font-mono font-bold">
+                  {simulatedContact === 'Nana Boateng' ? '+233 24 551 2942' : simulatedContact === 'Dr. Amma Mensah' ? '+233 20 882 1109' : '+233 24 412 8901'}
+                </span>
+              </div>
+              <div className="flex justify-between text-[11px] border-b border-slate-900 pb-1">
+                <span className="text-zinc-500 font-bold">Location Coordinates:</span>
+                <span className="text-teal-400 font-mono font-bold">5.6042°N, 0.1872°W</span>
+              </div>
+              <div className="bg-slate-900 p-2 rounded border border-slate-800 mt-2">
+                <p className="text-[10px] text-rose-300 font-mono italic">
+                  "{customMsg}"
+                </p>
+              </div>
+            </div>
+          </div>
+
+          <div className="w-full max-w-xs space-y-2.5">
+            <button
+              onClick={dismissAlarm}
+              className="w-full bg-white hover:bg-slate-100 text-red-700 font-black text-xs py-4 px-6 rounded-xl uppercase tracking-wider shadow-2xl active:scale-95 transition-all duration-75 border border-red-200 cursor-pointer h-14 flex items-center justify-center gap-2"
+              style={{ minHeight: '52px' }}
+            >
+              <XCircle className="w-5 h-5 text-red-600 animate-spin" />
+              Dismiss & Mute Loop Alarm
+            </button>
+            <p className="text-[9px] text-zinc-400 leading-normal">
+              Note: This alarm is designed to loop indefinitely on full system volume streams to ensure you are alerted even during sleep.
+            </p>
+          </div>
+        </div>
+      )}
     </div>
   );
 }
