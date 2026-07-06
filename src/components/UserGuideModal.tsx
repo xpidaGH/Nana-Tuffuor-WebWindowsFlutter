@@ -2,7 +2,8 @@ import React, { useState, useEffect, useRef } from 'react';
 import { guideTranslations, GuideContent } from '../data/guideTranslations';
 import { 
   X, Play, Pause, Square, Volume2, Globe, Shield, Radio, MapPin, HardDrive, 
-  HelpCircle, AlertTriangle, MessageSquare, Info, ChevronRight, CheckCircle, Wifi
+  HelpCircle, AlertTriangle, MessageSquare, Info, ChevronRight, CheckCircle, Wifi,
+  Video, VideoOff, Download
 } from 'lucide-react';
 
 interface UserGuideModalProps {
@@ -18,6 +19,13 @@ export default function UserGuideModal({ isOpen, onClose }: UserGuideModalProps)
   const [activeVoice, setActiveVoice] = useState<SpeechSynthesisVoice | null>(null);
   const [currentReadingSection, setCurrentReadingSection] = useState<string | null>(null);
   const utteranceRef = useRef<SpeechSynthesisUtterance | null>(null);
+
+  // Screen recording and audio synchronization state
+  const [isRecording, setIsRecording] = useState<boolean>(false);
+  const [recordingDuration, setRecordingDuration] = useState<number>(0);
+  const mediaRecorderRef = useRef<MediaRecorder | null>(null);
+  const streamRef = useRef<MediaStream | null>(null);
+  const timerRef = useRef<any>(null);
 
   // Load system voices for TTS
   useEffect(() => {
@@ -151,6 +159,121 @@ export default function UserGuideModal({ isOpen, onClose }: UserGuideModalProps)
     setCurrentReadingSection(null);
   };
 
+  // Cleanup timers & streams on unmount
+  useEffect(() => {
+    return () => {
+      if (timerRef.current) {
+        clearInterval(timerRef.current);
+      }
+      if (streamRef.current) {
+        streamRef.current.getTracks().forEach(track => track.stop());
+      }
+    };
+  }, []);
+
+  const startScreenRecording = async () => {
+    if (typeof window === 'undefined' || !navigator.mediaDevices || !(navigator.mediaDevices as any).getDisplayMedia) {
+      alert("Screen recording is not fully supported in this browser context. Please ensure you are using a modern desktop browser (Chrome, Safari, Firefox, Edge) over secure connection.");
+      return;
+    }
+
+    try {
+      // 1. Capture screen with user consent (enable system audio to capture played voiceover TTS)
+      const screenStream = await navigator.mediaDevices.getDisplayMedia({
+        video: {
+          width: { ideal: 1280 },
+          height: { ideal: 720 },
+          frameRate: { ideal: 30 }
+        },
+        audio: {
+          echoCancellation: false,
+          noiseSuppression: false,
+          autoGainControl: false
+        }
+      });
+
+      streamRef.current = screenStream;
+      const chunks: Blob[] = [];
+
+      // Detect compatible media mimeType formats
+      let options = { mimeType: 'video/webm;codecs=vp9,opus' };
+      if (!MediaRecorder.isTypeSupported(options.mimeType)) {
+        options = { mimeType: 'video/webm;codecs=vp8,opus' };
+        if (!MediaRecorder.isTypeSupported(options.mimeType)) {
+          options = { mimeType: 'video/webm' };
+        }
+      }
+
+      const mediaRecorder = new MediaRecorder(screenStream, options);
+      mediaRecorderRef.current = mediaRecorder;
+
+      mediaRecorder.ondataavailable = (e) => {
+        if (e.data && e.data.size > 0) {
+          chunks.push(e.data);
+        }
+      };
+
+      mediaRecorder.onstop = () => {
+        const blob = new Blob(chunks, { type: 'video/webm' });
+        const url = URL.createObjectURL(blob);
+        
+        // Auto trigger download of video walkthrough
+        const a = document.createElement('a');
+        a.style.display = 'none';
+        a.href = url;
+        a.download = `nanasos_walkthrough_${selectedLang}_${new Date().toISOString().slice(0, 10)}.webm`;
+        document.body.appendChild(a);
+        a.click();
+        
+        setTimeout(() => {
+          document.body.removeChild(a);
+          window.URL.revokeObjectURL(url);
+        }, 150);
+
+        // Terminate active screen streams
+        if (streamRef.current) {
+          streamRef.current.getTracks().forEach(track => track.stop());
+          streamRef.current = null;
+        }
+
+        setIsRecording(false);
+        setRecordingDuration(0);
+        if (timerRef.current) {
+          clearInterval(timerRef.current);
+          timerRef.current = null;
+        }
+        
+        stopSpeaking();
+      };
+
+      mediaRecorder.start();
+      setIsRecording(true);
+      setRecordingDuration(0);
+
+      // Setup live seconds counter
+      timerRef.current = setInterval(() => {
+        setRecordingDuration(prev => prev + 1);
+      }, 1000);
+
+      // Automatically play TTS Voiceover Narration in background to feed audio into stream
+      startSpeaking();
+
+      // Stop if browser "Stop Sharing" button is clicked
+      screenStream.getVideoTracks()[0].onended = () => {
+        stopScreenRecording();
+      };
+
+    } catch (err) {
+      console.error("Screen recording setup failed:", err);
+    }
+  };
+
+  const stopScreenRecording = () => {
+    if (mediaRecorderRef.current && mediaRecorderRef.current.state !== 'inactive') {
+      mediaRecorderRef.current.stop();
+    }
+  };
+
   if (!isOpen) return null;
 
   return (
@@ -253,6 +376,102 @@ export default function UserGuideModal({ isOpen, onClose }: UserGuideModalProps)
         {/* COMPREHENSIVE GUIDE CORE CONTENT */}
         <div className="flex-1 overflow-y-auto p-5 md:p-6 space-y-8 bg-gradient-to-b from-slate-900 to-slate-950">
           
+          {/* 🎥 WALKTHROUGH RECORDING STUDIO */}
+          <section className="bg-slate-950 border border-slate-800 p-5 rounded-2xl shadow-xl space-y-4">
+            <div className="flex flex-col md:flex-row md:items-center justify-between gap-3 pb-3 border-b border-slate-850">
+              <div className="flex items-center gap-3">
+                <div className="p-2 bg-red-500/10 text-red-500 rounded-lg border border-red-500/20">
+                  <Video className="w-5 h-5 animate-pulse" />
+                </div>
+                <div>
+                  <h3 className="text-xs font-extrabold uppercase tracking-widest text-slate-100">
+                    🎥 Interactive Walkthrough Recording Studio
+                  </h3>
+                  <p className="text-[10px] text-slate-400">
+                    Capture this application's interface with professional multi-lingual automated audio narration.
+                  </p>
+                </div>
+              </div>
+
+              {/* Action buttons */}
+              <div className="flex items-center gap-2">
+                {isRecording ? (
+                  <button
+                    onClick={stopScreenRecording}
+                    className="bg-red-600 hover:bg-red-700 text-white font-extrabold text-[11px] uppercase tracking-wider px-4 py-2 rounded-xl flex items-center gap-2 shadow-lg cursor-pointer transition-all animate-pulse"
+                  >
+                    <Square className="w-3.5 h-3.5 fill-white" />
+                    <span>Stop & Download ({Math.floor(recordingDuration / 60)}:{(recordingDuration % 60).toString().padStart(2, '0')})</span>
+                  </button>
+                ) : (
+                  <button
+                    onClick={startScreenRecording}
+                    className="bg-gradient-to-r from-red-500 to-rose-600 hover:from-red-600 hover:to-rose-700 text-white font-extrabold text-[11px] uppercase tracking-wider px-4 py-2 rounded-xl flex items-center gap-2 shadow-lg cursor-pointer transition-all hover:scale-[1.02]"
+                  >
+                    <Video className="w-3.5 h-3.5" />
+                    <span>Start Screen Recording</span>
+                  </button>
+                )}
+              </div>
+            </div>
+
+            <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+              <div className="bg-slate-900/60 p-3.5 rounded-xl border border-slate-850 text-xs space-y-1.5 leading-relaxed">
+                <span className="text-[9px] uppercase font-black text-amber-500 font-mono tracking-wider block">How to record & download</span>
+                <p className="text-[10.5px] text-slate-300">
+                  1. Choose your walkthrough language in the selector dropdown above.
+                </p>
+                <p className="text-[10.5px] text-slate-300">
+                  2. Click <strong className="text-red-400">Start Screen Recording</strong>. Your browser will prompt you to select a screen, window, or browser tab to capture.
+                </p>
+                <p className="text-[10.5px] text-slate-300">
+                  3. <strong>Crucial:</strong> Be sure to check the <span className="bg-slate-950 px-1 py-0.5 rounded text-amber-400 font-semibold font-mono">"Share system audio"</span> checkbox in the browser prompt. This allows the system to record the automated multi-lingual voiceover narration!
+                </p>
+                <p className="text-[10.5px] text-slate-300">
+                  4. The recording starts automatically, and the selected language's professional voiceover begins playing out loud.
+                </p>
+                <p className="text-[10.5px] text-slate-300">
+                  5. Once finished, click <strong className="text-slate-100">Stop & Download</strong> to process and save the high-quality walkthrough video directly to your downloads.
+                </p>
+              </div>
+
+              <div className="bg-slate-900/60 p-3.5 rounded-xl border border-slate-850 text-xs flex flex-col justify-between">
+                <div className="space-y-2">
+                  <span className="text-[9px] uppercase font-black text-amber-500 font-mono tracking-wider block">Recording details & active settings</span>
+                  <div className="grid grid-cols-2 gap-2 text-[10px] font-mono">
+                    <div className="bg-slate-950 p-2 rounded border border-slate-850">
+                      <span className="text-zinc-500 block">Target Language:</span>
+                      <span className="text-slate-200 font-bold">{content.langName} ({selectedLang.toUpperCase()})</span>
+                    </div>
+                    <div className="bg-slate-950 p-2 rounded border border-slate-850">
+                      <span className="text-zinc-500 block">TTS Narration Voice:</span>
+                      <span className="text-amber-500 font-bold truncate block">{activeVoice ? activeVoice.name : 'Detecting...'}</span>
+                    </div>
+                    <div className="bg-slate-950 p-2 rounded border border-slate-850">
+                      <span className="text-zinc-500 block">Recording Status:</span>
+                      {isRecording ? (
+                        <span className="text-red-500 font-bold animate-pulse flex items-center gap-1">🔴 RECORDING</span>
+                      ) : (
+                        <span className="text-zinc-400">IDLE</span>
+                      )}
+                    </div>
+                    <div className="bg-slate-950 p-2 rounded border border-slate-850">
+                      <span className="text-zinc-500 block">Output Format:</span>
+                      <span className="text-emerald-400 font-bold">.webm (HTML5 Video)</span>
+                    </div>
+                  </div>
+                </div>
+
+                <div className="bg-amber-500/10 border border-amber-500/20 rounded-lg p-2.5 mt-2 flex gap-2">
+                  <Info className="w-4 h-4 text-amber-500 shrink-0 mt-0.5" />
+                  <p className="text-[9.5px] text-amber-200 leading-normal">
+                    This studio utilizes native browser Media APIs to capture and synthesize recordings locally. Rest assured, your screen recordings never leave your computer.
+                  </p>
+                </div>
+              </div>
+            </div>
+          </section>
+
           {/* LEVEL 1: EXECUTIVE SUMMARY (The Broad Apex of the Inverted Pyramid) */}
           <section className="bg-slate-950/50 p-5 rounded-2xl border border-slate-850 shadow-md">
             <div className="flex items-center gap-2 mb-2 text-amber-400">
