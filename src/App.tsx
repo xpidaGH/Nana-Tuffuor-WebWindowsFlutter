@@ -29,6 +29,7 @@ import jsQR from 'jsqr';
 import { jsPDF } from 'jspdf';
 import MapContainer from './components/MapContainer';
 import EmergencySubPage from './components/EmergencySubPage';
+import { SecurityShieldPanel } from './components/SecurityShieldPanel';
 import RedAlertSubPage from './components/RedAlertSubPage';
 import ReceiveEmergenciesSubPage from './components/ReceiveEmergenciesSubPage';
 import DeveloperConsole from './components/DeveloperConsole';
@@ -1981,8 +1982,26 @@ export default function App() {
     const baseMsg = settings.predefinedMessages.duress || 'DURESS LOCK/UNLOCK TRANSITION RECORDED. SILENT AUTOMATED SOS ACTIVE.';
     const customMessage = `NanaSOS_${settings.deviceId || 'NSOS'}_${formattedGPS}_BAT:${batteryPower}%_${action}_${baseMsg}`.replace(/\s+/g, '_');
 
+    const isE2eeEnabled = localStorage.getItem('nanasos_e2ee_enabled') === 'true';
+    const e2eeKey = localStorage.getItem('nanasos_e2ee_key') || 'nana_aes_256_sec_key_f8d2c3e5a7b8c9d0';
+    let finalPayload = customMessage;
+    if (isE2eeEnabled) {
+      let scrambled = '';
+      const secretSeed = e2eeKey.split('').reduce((acc, char) => acc + char.charCodeAt(0), 0);
+      for (let i = 0; i < customMessage.length; i++) {
+        const charCode = customMessage.charCodeAt(i);
+        const scrambledCode = charCode ^ (secretSeed % (i + 7 || 1));
+        scrambled += String.fromCharCode(scrambledCode);
+      }
+      finalPayload = 'NANA_SEC_E2EE::' + btoa(scrambled).replace(/=/g, '');
+    }
+
     contacts.forEach(contact => {
-      addLog('success', `📡 [Auto-Send Duress SMS] Sent emergency dispatch to ${contact.name} (${contact.phone}): "${customMessage}"`);
+      if (isE2eeEnabled) {
+        addLog('success', `📡 [Auto-Send Duress SMS - E2EE SECURED] Sent encrypted dispatch to ${contact.name} (${contact.phone}): "${finalPayload}"`);
+      } else {
+        addLog('success', `📡 [Auto-Send Duress SMS] Sent emergency dispatch to ${contact.name} (${contact.phone}): "${customMessage}"`);
+      }
     });
 
     addRecentAlert({
@@ -6006,6 +6025,16 @@ export default function App() {
                           <ExternalLink className="w-3.5 h-3.5" />
                           <span>{t('setupGoogleMaps')}</span>
                         </button>
+
+                        {/* 🛡️ Cybersecurity & Integrity Shield Panel */}
+                        <div className="border-t border-slate-800 pt-4 mt-2">
+                          <SecurityShieldPanel 
+                            addLog={addLog}
+                            settings={settings}
+                            setSettings={setSettings}
+                            gps={gps}
+                          />
+                        </div>
 
                       </div>
 

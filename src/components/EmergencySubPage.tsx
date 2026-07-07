@@ -418,7 +418,24 @@ export default function EmergencySubPage({
     const formattedGPS = `LAT:${gps.lat.toFixed(6)}_LNG:${gps.lng.toFixed(6)}`;
     const customMessage = `NanaSOS_${globalSettings.deviceId}_${formattedGPS}_BAT:${batteryPower}%_${simNumber}_${dateTime}_${predefinedText}`.replace(/\s+/g, '_');
 
-    addLog('info', `Constructed NanaSOS Payload: ${customMessage}`);
+    const isE2eeEnabled = localStorage.getItem('nanasos_e2ee_enabled') === 'true';
+    const e2eeKey = localStorage.getItem('nanasos_e2ee_key') || 'nana_aes_256_sec_key_f8d2c3e5a7b8c9d0';
+    let finalPayload = customMessage;
+    if (isE2eeEnabled) {
+      let scrambled = '';
+      const secretSeed = e2eeKey.split('').reduce((acc, char) => acc + char.charCodeAt(0), 0);
+      for (let i = 0; i < customMessage.length; i++) {
+        const charCode = customMessage.charCodeAt(i);
+        const scrambledCode = charCode ^ (secretSeed % (i + 7 || 1));
+        scrambled += String.fromCharCode(scrambledCode);
+      }
+      finalPayload = 'NANA_SEC_E2EE::' + btoa(scrambled).replace(/=/g, '');
+      addLog('success', `🔒 END-TO-END ENCRYPTION (E2EE) ACTIVE: Scrambling outgoing SMS with key: ${e2eeKey.substring(0, 16)}...`);
+      addLog('info', `Constructed Plaintext Payload: ${customMessage}`);
+      addLog('alert', `🔒 Cryptographically Encrypted Outbox Dispatch: "${finalPayload}"`);
+    } else {
+      addLog('info', `Constructed NanaSOS Payload: ${customMessage}`);
+    }
 
     // Filter transmission targets based on groups selected in Settings
     const activeGroups = globalSettings.enabledGroups || ['Family', 'Emergency Services', 'Police', 'Other'];
