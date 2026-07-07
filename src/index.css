@@ -1,16 +1,42 @@
 @import url('https://fonts.googleapis.com/css2?family=Inter:wght@300;400;500;600;700;800;900&family=Space+Grotesk:wght@400;500;600;700&family=JetBrains+Mono:wght@400;500;600;700&display=swap');
 @import "tailwindcss";
 
+:root {
+  --bg-app: #f8fafc;
+  --text-main: #0f172a;
+  --theme-card-bg: #ffffff;
+  --theme-card-border: #e2e8f0;
+  --theme-panel-bg: #f1f5f9;
+  --theme-text-muted: #475569;
+}
+
+:root.dark {
+  --bg-app: #020617;
+  --text-main: #f1f5f9;
+  --theme-card-bg: #0b1329;
+  --theme-card-border: #1e293b;
+  --theme-panel-bg: #090f1e;
+  --theme-text-muted: #94a3b8;
+}
+
 @theme {
   --font-sans: "Inter", ui-sans-serif, system-ui, -apple-system, sans-serif;
   --font-display: "Space Grotesk", sans-serif;
   --font-mono: "JetBrains Mono", ui-monospace, SFMono-Regular, monospace;
+  
+  --color-theme-bg: var(--bg-app);
+  --color-theme-text: var(--text-main);
+  --color-theme-card: var(--theme-card-bg);
+  --color-theme-border: var(--theme-card-border);
+  --color-theme-panel: var(--theme-panel-bg);
+  --color-theme-muted: var(--theme-text-muted);
 }
 
 body {
   font-family: var(--font-sans);
-  background-color: #020617; /* bg-slate-950 */
-  color: #f1f5f9; /* text-slate-100 */
+  background-color: var(--bg-app);
+  color: var(--text-main);
+  transition: background-color 0.25s ease, color 0.25s ease;
 }
 
 @keyframes scanLine {

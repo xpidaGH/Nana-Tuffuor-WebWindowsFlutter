@@ -150,6 +150,26 @@ async function startServer() {
     }
   });
 
+  // Simulated DB Store for User Settings and Theme
+  let serverThemeDB = "system";
+
+  // API endpoint to retrieve persisted user theme
+  app.get("/api/theme", (req, res) => {
+    res.json({ theme: serverThemeDB });
+  });
+
+  // API endpoint to save user theme preference
+  app.post("/api/theme", (req, res) => {
+    const { theme } = req.body;
+    if (theme === "light" || theme === "dark" || theme === "system") {
+      serverThemeDB = theme;
+      console.log(`[Express DB] Successfully persisted user theme setting: ${theme}`);
+      res.json({ success: true, theme: serverThemeDB });
+    } else {
+      res.status(400).json({ error: "Invalid theme. Must be 'light', 'dark', or 'system'." });
+    }
+  });
+
   // Vite middleware for development
   if (process.env.NODE_ENV !== "production") {
     const vite = await createViteServer({

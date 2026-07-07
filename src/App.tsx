@@ -5,8 +5,9 @@ import {
   HelpCircle, VolumeX, RefreshCw, XCircle, Users, Check, ExternalLink, ShieldCheck, Camera, HelpCircle as HelpIcon,
   Phone, PhoneOff, User, Music, Clock, Calendar, MicOff, Volume2, BarChart2, Activity, Plus, Trash2, Edit2, Search,
   MoreVertical, Zap, Download, Upload, Pin, PinOff, Mail, History, QrCode, FileJson, Copy, Printer, RotateCw, Eye, EyeOff, Maximize2,
-  Tv, Play, Pause
+  Tv, Play, Pause, Sun, Moon, Laptop
 } from 'lucide-react';
+import { useTheme } from './context/ThemeContext.tsx';
 import {
   ResponsiveContainer,
   BarChart,
@@ -43,6 +44,8 @@ import {
 } from './data/constants';
 
 export default function App() {
+  const { theme, resolvedTheme, setTheme } = useTheme();
+
   // Device Layout parameters
   const [deviceMode, setDeviceMode] = useState<DeviceMode>(DeviceMode.ANDROID);
   const [currentScreen, setCurrentScreen] = useState<ScreenType>(ScreenType.HOME);
@@ -3357,10 +3360,10 @@ export default function App() {
                 <div className="flex-1 overflow-y-auto min-h-0">
                   
                   {currentScreen === ScreenType.HOME && (
-                    <div className="flex flex-col h-full bg-slate-900 p-4 relative">
+                    <div className="flex flex-col h-full bg-theme-panel text-theme-text p-4 relative">
                       
                       {/* Topic Header bar */}
-                      <div className="flex justify-between items-center bg-slate-950 px-4 py-3 rounded-xl border border-slate-850 shadow-md mb-4 shrink-0">
+                      <div className="flex justify-between items-center bg-theme-card px-4 py-3 rounded-xl border border-theme-border shadow-md mb-4 shrink-0">
                         <h1 className="text-xs font-black uppercase text-amber-500 tracking-widest">{t('homeTopic')}</h1>
                         <div className="flex items-center gap-2">
                           <button
@@ -3368,14 +3371,14 @@ export default function App() {
                               setIsUserGuideOpen(true);
                               addLog('info', 'Opened home guide: Multi-lingual Interactive visual guide.');
                             }}
-                            className="bg-slate-850 p-1 rounded-md text-slate-400 hover:text-white border border-slate-800"
+                            className="bg-theme-panel p-1 rounded-md text-theme-muted hover:text-theme-text border border-theme-border"
                             title="Documentation Guide"
                           >
                             <HelpIcon className="w-3.5 h-3.5" />
                           </button>
                           <button
                             onClick={() => setCurrentScreen(ScreenType.SETTINGS)}
-                            className="bg-slate-850 p-1 rounded-md text-slate-400 hover:text-white border border-slate-800"
+                            className="bg-theme-panel p-1 rounded-md text-theme-muted hover:text-theme-text border border-theme-border"
                             title="General Configurations"
                           >
                             <Settings className="w-3.5 h-3.5" />
@@ -3387,7 +3390,7 @@ export default function App() {
                       <div className={`p-3 rounded-xl border mb-4 shadow transition-all duration-300 shrink-0 ${
                         selectedEmergency 
                           ? 'bg-red-950/20 border-red-500/45 animate-pulse' 
-                          : 'bg-slate-950/30 border-slate-850'
+                          : 'bg-theme-card/60 border-theme-border'
                       }`}>
                         <div className="flex items-center justify-between">
                           <div className="flex items-center gap-2">
@@ -5394,10 +5397,10 @@ export default function App() {
 
                   {/* General settings interface screen inside phone */}
                   {currentScreen === ScreenType.SETTINGS && (
-                    <div className="flex flex-col h-full bg-slate-900 text-slate-100 p-4 relative">
+                    <div className="flex flex-col h-full bg-theme-panel text-theme-text p-4 relative">
                       
                       {/* Back row */}
-                      <div className="flex justify-between items-center bg-slate-950 px-4 py-3 rounded-xl border border-slate-850 shadow mb-4">
+                      <div className="flex justify-between items-center bg-theme-card px-4 py-3 rounded-xl border border-theme-border shadow mb-4">
                         <span className="text-xs font-black uppercase text-amber-500">NanaSOS Setup</span>
                         <button
                           onClick={() => setCurrentScreen(ScreenType.HOME)}
@@ -5413,6 +5416,67 @@ export default function App() {
                         <div className="bg-slate-950 p-3 rounded-xl border border-slate-850 flex justify-between items-center">
                           <span className="text-[10px] uppercase font-black text-slate-500">Constant identifier</span>
                           <span className="text-xs font-black text-amber-400 uppercase tracking-widest font-mono">NanaSOS</span>
+                        </div>
+
+                        {/* 🌓 Interactive Theme Switcher Block */}
+                        <div className="bg-slate-950 p-3.5 rounded-xl border border-slate-850 space-y-2.5">
+                          <div className="flex flex-col">
+                            <span className="text-[10px] uppercase font-black text-slate-300 flex items-center gap-1.5">
+                              {resolvedTheme === 'dark' ? <Moon className="w-3.5 h-3.5 text-indigo-400" /> : <Sun className="w-3.5 h-3.5 text-amber-500 animate-spin" style={{ animationDuration: '6s' }} />}
+                              Application Theme Settings
+                            </span>
+                            <span className="text-[8px] text-slate-500 leading-tight mt-0.5">
+                              Choose between Dark, Light, or follow your System preferences. Saved to database.
+                            </span>
+                          </div>
+                          
+                          <div className="grid grid-cols-3 gap-1.5">
+                            <button
+                              type="button"
+                              onClick={() => {
+                                setTheme('light');
+                                addLog('info', 'Theme configured: Force LIGHT Mode');
+                              }}
+                              className={`text-[9px] font-bold uppercase py-2 px-1 rounded-lg border flex flex-col items-center justify-center gap-1 transition-all text-center cursor-pointer select-none ${
+                                theme === 'light'
+                                  ? 'bg-amber-500 text-slate-950 border-amber-400 shadow font-black'
+                                  : 'bg-slate-900 text-zinc-400 border-slate-800 hover:text-white hover:border-zinc-700'
+                              }`}
+                            >
+                              <Sun className="w-3.5 h-3.5" />
+                              <span>Light</span>
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => {
+                                setTheme('dark');
+                                addLog('info', 'Theme configured: Force DARK Mode');
+                              }}
+                              className={`text-[9px] font-bold uppercase py-2 px-1 rounded-lg border flex flex-col items-center justify-center gap-1 transition-all text-center cursor-pointer select-none ${
+                                theme === 'dark'
+                                  ? 'bg-indigo-600 text-white border-indigo-500 shadow font-black'
+                                  : 'bg-slate-900 text-zinc-400 border-slate-800 hover:text-white hover:border-zinc-700'
+                              }`}
+                            >
+                              <Moon className="w-3.5 h-3.5" />
+                              <span>Dark</span>
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => {
+                                setTheme('system');
+                                addLog('info', `Theme configured: Sync with SYSTEM preferences (${resolvedTheme.toUpperCase()})`);
+                              }}
+                              className={`text-[9px] font-bold uppercase py-2 px-1 rounded-lg border flex flex-col items-center justify-center gap-1 transition-all text-center cursor-pointer select-none ${
+                                theme === 'system'
+                                  ? 'bg-emerald-600 text-white border-emerald-500 shadow font-black'
+                                  : 'bg-slate-900 text-zinc-400 border-slate-800 hover:text-white hover:border-zinc-700'
+                              }`}
+                            >
+                              <Laptop className="w-3.5 h-3.5" />
+                              <span>System</span>
+                            </button>
+                          </div>
                         </div>
 
                         {/* Receive emergency state checkbox */}
