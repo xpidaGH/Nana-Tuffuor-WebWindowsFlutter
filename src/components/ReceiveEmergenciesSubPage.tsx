@@ -14,6 +14,7 @@ interface ReceiveEmergenciesSubPageProps {
   t: (key: string) => string;
   recentAlerts: RecentAlert[];
   onClearHistory: () => void;
+  isUserInDistress: boolean;
 }
 
 export default function ReceiveEmergenciesSubPage({
@@ -27,6 +28,7 @@ export default function ReceiveEmergenciesSubPage({
   t,
   recentAlerts,
   onClearHistory,
+  isUserInDistress,
 }: ReceiveEmergenciesSubPageProps) {
   const [selectedSenderIdx, setSelectedSenderIdx] = useState<number | null>(null);
   const [selectedHistoryIdx, setSelectedHistoryIdx] = useState<number | null>(null);
@@ -42,17 +44,34 @@ export default function ReceiveEmergenciesSubPage({
   const [simulatedContact, setSimulatedContact] = useState<string>('Nana Boateng');
   const [customMsg, setCustomMsg] = useState<string>('🚨 NANA SOS: Distress Alert Triggered. Extreme emergency. Please respond immediately!');
 
+  // Stealth Shield State Controls
+  const [alarmDelaySeconds, setAlarmDelaySeconds] = useState<number>(() => {
+    const saved = localStorage.getItem('nanasos_alarm_delay_seconds');
+    return saved ? parseInt(saved, 10) : 15;
+  });
+  const [isAlarmDelayed, setIsAlarmDelayed] = useState(false);
+  const [countdownRemaining, setCountdownRemaining] = useState<number>(0);
+
   const audioCtxRef = useRef<AudioContext | null>(null);
   const sirenOscRef = useRef<OscillatorNode | null>(null);
   const sirenGainRef = useRef<GainNode | null>(null);
   const sweepIntervalRef = useRef<any>(null);
+  const countdownIntervalRef = useRef<any>(null);
+  const hapticVibrationIntervalRef = useRef<any>(null);
 
-  // Clean up alarm siren on unmount
+  // Clean up alarm siren and intervals on unmount
   useEffect(() => {
     return () => {
       stopSiren();
+      if (countdownIntervalRef.current) clearInterval(countdownIntervalRef.current);
+      if (hapticVibrationIntervalRef.current) clearInterval(hapticVibrationIntervalRef.current);
     };
   }, []);
+
+  const updateAlarmDelay = (val: number) => {
+    setAlarmDelaySeconds(val);
+    localStorage.setItem('nanasos_alarm_delay_seconds', String(val));
+  };
 
   const startSiren = () => {
     try {
@@ -118,14 +137,103 @@ export default function ReceiveEmergenciesSubPage({
     }
   };
 
+  // Monitor Distress status changes
+  const prevDistressRef = useRef(isUserInDistress);
+
+  useEffect(() => {
+    if (isUserInDistress) {
+      // If user enters distress, mute active sirens and shift to covert vibrations immediately
+      if (countdownIntervalRef.current) {
+        clearInterval(countdownIntervalRef.current);
+        countdownIntervalRef.current = null;
+      }
+      setCountdownRemaining(0);
+
+      if (isAlarmActive) {
+        stopSiren();
+        setIsAlarmActive(false);
+        setIsAlarmDelayed(true);
+        addLog('warning', `📳 COVERT MODE AUTOMATICALLY ENGAGED: Emergency siren muted to protect you. Pulsing silent haptic heartbeats.`);
+        
+        if (!hapticVibrationIntervalRef.current) {
+          hapticVibrationIntervalRef.current = setInterval(() => {
+            if (typeof navigator !== 'undefined' && navigator.vibrate) {
+              navigator.vibrate([200, 100, 200]);
+            }
+            addLog('info', `📳 [Covert Haptics] Pulsed tactical vibration heartbeat (siren bypassed).`);
+          }, 3500);
+        }
+      }
+    } else {
+      // User is no longer in distress - trigger delayed alarm countdown
+      if (prevDistressRef.current && isAlarmDelayed) {
+        if (hapticVibrationIntervalRef.current) {
+          clearInterval(hapticVibrationIntervalRef.current);
+          hapticVibrationIntervalRef.current = null;
+        }
+
+        addLog('warning', `⏳ DISTRESS STAND-DOWN DETECTED: Cooldown of ${alarmDelaySeconds}s starting before sounding siren bypass alarm.`);
+        
+        setCountdownRemaining(alarmDelaySeconds);
+        countdownIntervalRef.current = setInterval(() => {
+          setCountdownRemaining((prev) => {
+            if (prev <= 1) {
+              clearInterval(countdownIntervalRef.current);
+              countdownIntervalRef.current = null;
+              setIsAlarmActive(true);
+              setIsAlarmDelayed(false);
+              startSiren();
+              addLog('alert', `🚨 Safe delay elapsed. Sounding continuous emergency alarm bypass!`);
+              return 0;
+            }
+            return prev - 1;
+          });
+        }, 1000);
+      }
+    }
+    prevDistressRef.current = isUserInDistress;
+  }, [isUserInDistress, isAlarmDelayed, alarmDelaySeconds, isAlarmActive]);
+
   const triggerSimulation = () => {
-    addLog('alert', `⚡ SILENT OVERRIDE TRIGGERED: Received emergency ${simulatedChannel} from ${simulatedContact}. Bypassing mute and sounding alarm!`);
-    setIsAlarmActive(true);
-    startSiren();
+    if (isUserInDistress) {
+      addLog('alert', `📳 [Covert Shield Active] Received simulated emergency from ${simulatedContact}. Sirens muted to prevent exposing you! Device is pulsing tactical haptics.`);
+      
+      setIsAlarmDelayed(true);
+      
+      if (typeof navigator !== 'undefined' && navigator.vibrate) {
+        navigator.vibrate([200, 100, 200, 100, 200]);
+      }
+      
+      if (hapticVibrationIntervalRef.current) {
+        clearInterval(hapticVibrationIntervalRef.current);
+      }
+      hapticVibrationIntervalRef.current = setInterval(() => {
+        if (typeof navigator !== 'undefined' && navigator.vibrate) {
+          navigator.vibrate([200, 100, 200]);
+        }
+        addLog('info', `📳 [Covert Haptics] Pulsed tactical vibration heartbeat (alert source: ${simulatedContact}).`);
+      }, 3500);
+
+      addLog('warning', `🔒 Delayed sound armed. Siren will sound ${alarmDelaySeconds} seconds after your distress status is dismissed.`);
+    } else {
+      addLog('alert', `⚡ SILENT OVERRIDE TRIGGERED: Received emergency ${simulatedChannel} from ${simulatedContact}. Bypassing mute and sounding alarm!`);
+      setIsAlarmActive(true);
+      startSiren();
+    }
   };
 
   const dismissAlarm = () => {
     setIsAlarmActive(false);
+    setIsAlarmDelayed(false);
+    setCountdownRemaining(0);
+    if (countdownIntervalRef.current) {
+      clearInterval(countdownIntervalRef.current);
+      countdownIntervalRef.current = null;
+    }
+    if (hapticVibrationIntervalRef.current) {
+      clearInterval(hapticVibrationIntervalRef.current);
+      hapticVibrationIntervalRef.current = null;
+    }
     stopSiren();
     addLog('success', '🔕 Continuous emergency alarm dismissed and muted.');
   };
@@ -348,6 +456,36 @@ export default function ReceiveEmergenciesSubPage({
         </button>
       </div>
 
+      {/* Covert Delay Status Banner */}
+      {isAlarmDelayed && (
+        <div className="bg-rose-950/40 border border-rose-900/60 p-2.5 rounded-xl mb-3 flex items-center justify-between gap-2 text-xs">
+          <div className="flex items-center gap-2">
+            <span className="relative flex h-2 w-2">
+              <span className="animate-ping absolute inline-flex h-full w-full rounded-full bg-rose-400 opacity-75"></span>
+              <span className="relative inline-flex rounded-full h-2 w-2 bg-rose-500"></span>
+            </span>
+            <div className="text-left">
+              <span className="text-[9px] font-black uppercase tracking-wider text-rose-400 block">
+                🔒 Covert Guard Delay Active
+              </span>
+              <p className="text-[8px] text-zinc-300 leading-tight">
+                {countdownRemaining > 0 ? (
+                  <span>Distress stand-down. T-Minus <strong className="text-white text-[10px] font-mono">{countdownRemaining}s</strong> before siren.</span>
+                ) : (
+                  <span>Covert silent haptic pulses running. Alert is queued silently.</span>
+                )}
+              </p>
+            </div>
+          </div>
+          <button
+            onClick={dismissAlarm}
+            className="bg-rose-900/80 hover:bg-rose-900 border border-rose-700 text-[8px] font-extrabold text-white px-2 py-1 rounded uppercase tracking-wider transition-all"
+          >
+            Mute/Dismiss
+          </button>
+        </div>
+      )}
+
       {/* Tab Contents */}
       {activeViewTab === 'incoming' && (
         <div className="flex-1 min-h-0 flex flex-col gap-3 overflow-y-auto mb-3">
@@ -552,6 +690,56 @@ export default function ReceiveEmergenciesSubPage({
               <p className="text-[9.5px] text-slate-400 leading-normal pl-6">
                 To test your rules, trigger the local bypass simulator below. This will bypass browser silences and loop a tactical siren continuously until you click the screen's prominent dismiss button.
               </p>
+            </div>
+          </div>
+
+          {/* 🛡️ Stealth Shield & Alarm Deferral Settings */}
+          <div className="bg-slate-900/60 border border-slate-800 p-3 rounded-lg mt-2 space-y-3">
+            <div className="flex items-center gap-1.5 border-b border-slate-800 pb-1.5">
+              <Shield className="w-3.5 h-3.5 text-teal-400" />
+              <span className="text-[9.5px] font-extrabold uppercase tracking-widest text-teal-400">
+                Covert Stealth & Deferral Controls
+              </span>
+            </div>
+            
+            <p className="text-[9px] text-zinc-400 leading-normal">
+              When an emergency call/distress is active, received alerts will <strong>only vibrate the phone</strong> to avoid betraying your presence to hostiles. Customize the countdown period before the siren sounds once distress is deactivated.
+            </p>
+
+            <div className="flex flex-col text-left space-y-1">
+              <div className="flex justify-between items-center text-[10px]">
+                <span className="text-slate-300 font-bold">Alarm Sound Deferral Delay</span>
+                <span className="text-teal-400 font-mono font-black">{alarmDelaySeconds} seconds</span>
+              </div>
+              <input
+                type="range"
+                min="5"
+                max="120"
+                step="5"
+                value={alarmDelaySeconds}
+                onChange={(e) => updateAlarmDelay(parseInt(e.target.value, 10))}
+                className="w-full h-1.5 bg-slate-950 rounded-lg appearance-none cursor-pointer accent-teal-500"
+              />
+              <div className="flex justify-between text-[7px] text-zinc-500 font-mono">
+                <span>5s (Urgent)</span>
+                <span>30s</span>
+                <span>60s</span>
+                <span>120s (Stealth Max)</span>
+              </div>
+            </div>
+
+            <div className="flex items-center justify-between p-2 rounded bg-slate-950/80 border border-slate-800">
+              <div className="flex flex-col text-left">
+                <span className="text-[9px] font-bold text-slate-200">Current Distress Status</span>
+                <span className="text-[8px] text-zinc-400 leading-none">Status of your own device</span>
+              </div>
+              <span className={`px-2 py-0.5 rounded text-[8px] font-black uppercase font-mono ${
+                isUserInDistress 
+                  ? 'bg-rose-950 text-rose-400 border border-rose-800 animate-pulse' 
+                  : 'bg-emerald-950 text-emerald-400 border border-emerald-800'
+              }`}>
+                {isUserInDistress ? '🚨 IN DISTRESS (COVERT ACTIVE)' : '🟢 SAFE STANDBY'}
+              </span>
             </div>
           </div>
 

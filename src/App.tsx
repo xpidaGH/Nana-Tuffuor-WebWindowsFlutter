@@ -32,6 +32,7 @@ import EmergencySubPage from './components/EmergencySubPage';
 import { SecurityShieldPanel } from './components/SecurityShieldPanel';
 import RedAlertSubPage from './components/RedAlertSubPage';
 import ReceiveEmergenciesSubPage from './components/ReceiveEmergenciesSubPage';
+import SmsPurchaseModal from './components/SmsPurchaseModal';
 import DeveloperConsole from './components/DeveloperConsole';
 import UserGuideModal from './components/UserGuideModal';
 import {
@@ -1464,6 +1465,16 @@ export default function App() {
   const [hasAutoSharedOnLowBattery, setHasAutoSharedOnLowBattery] = useState(false);
   const [hasNotifiedShutdown, setHasNotifiedShutdown] = useState(false);
   const [isVibrating, setIsVibrating] = useState(false);
+  const [smsCredits, setSmsCredits] = useState<number>(() => {
+    const saved = localStorage.getItem('nanasos_sms_credits');
+    return saved ? parseInt(saved, 10) : 15;
+  });
+  const [isSmsPurchaseModalOpen, setIsSmsPurchaseModalOpen] = useState(false);
+
+  useEffect(() => {
+    localStorage.setItem('nanasos_sms_credits', String(smsCredits));
+  }, [smsCredits]);
+
   const [isIdleLocked, setIsIdleLocked] = useState(false);
 
   // Fake Call simulation state states & references
@@ -3711,6 +3722,50 @@ export default function App() {
                             className="w-10 h-5 bg-slate-950 border border-slate-800 rounded-full appearance-none checked:bg-red-650 relative transition-colors duration-200 cursor-pointer before:content-[''] before:absolute before:w-3.5 before:h-3.5 before:rounded-full before:bg-white before:top-[2px] before:left-[2px] before:transition-all checked:before:translate-x-5"
                           />
                         </div>
+                      </div>
+
+                      {/* Failsafe Non-Expiring SMS Credits Widget Banner */}
+                      <div className={`p-3 mx-1 mt-1 rounded-xl border text-left space-y-2.5 transition-all relative ${
+                        smsCredits <= 3 
+                          ? 'bg-rose-950/20 border-rose-500/35 animate-pulse' 
+                          : 'bg-slate-950/80 border-slate-800'
+                      }`}>
+                        <div className="flex justify-between items-start">
+                          <div className="space-y-0.5">
+                            <span className="text-[7px] font-mono font-bold tracking-widest text-teal-400 uppercase">OFFLINE TELEMETRY INSURANCE</span>
+                            <h4 className="text-xs font-black text-white flex items-center gap-1.5 mt-0.5">
+                              💬 SMS Dispatch Balance
+                            </h4>
+                          </div>
+                          <span className={`px-2 py-0.5 rounded text-[9px] font-mono font-black ${
+                            smsCredits <= 3 
+                              ? 'bg-rose-900 text-white border border-rose-600' 
+                              : 'bg-teal-950 text-teal-400 border border-teal-800'
+                          }`}>
+                            {smsCredits} Credits
+                          </span>
+                        </div>
+
+                        <p className="text-[8.5px] text-zinc-300 leading-normal">
+                          WhatsApp and Email dispatches <strong>require internet data</strong>. In rural areas or when your cell bundle is depleted, they will fail. Non-expiring carrier SMS credits guarantee emergency broadcast transmission under any credit balance!
+                        </p>
+
+                        {smsCredits <= 3 && (
+                          <div className="bg-red-950/50 border border-red-900/40 px-2 py-1.5 rounded flex items-center gap-1.5 text-[8.5px] text-red-300 font-medium">
+                            <span className="animate-ping w-1.5 h-1.5 rounded-full bg-red-500 shrink-0" />
+                            <span>Critical SMS Balance: Alerts may fail if bundle is empty. Recharge immediately!</span>
+                          </div>
+                        )}
+
+                        <button
+                          onClick={() => {
+                            setIsSmsPurchaseModalOpen(true);
+                            addLog('info', 'Opened Failsafe SMS Credits Top-Up Portal.');
+                          }}
+                          className="w-full bg-gradient-to-r from-teal-600 to-emerald-600 hover:from-teal-500 hover:to-emerald-500 text-white font-extrabold text-[9px] py-2 rounded-lg transition-all uppercase tracking-wider shadow flex items-center justify-center gap-1 cursor-pointer"
+                        >
+                          ⚡ Purchase Non-Expiring SMS Credits
+                        </button>
                       </div>
 
                       {/* Sub-topic SOS Buttons layout */}
@@ -6082,6 +6137,9 @@ export default function App() {
                       shareTimeLeft={shareTimeLeft}
                       onGenerateLiveShare={handleGenerateLiveShare}
                       onUpdateContacts={setContacts}
+                      smsCredits={smsCredits}
+                      setSmsCredits={setSmsCredits}
+                      onOpenSmsPurchase={() => setIsSmsPurchaseModalOpen(true)}
                       onAddFileToMemory={(newFile) => {
                         setFolders((prev) => {
                           return prev.map((fld) => {
@@ -6136,6 +6194,16 @@ export default function App() {
                       t={t}
                       recentAlerts={recentAlerts}
                       onClearHistory={handleClearHistory}
+                      isUserInDistress={!!selectedEmergency || settings.panicMode}
+                    />
+                  )}
+
+                  {isSmsPurchaseModalOpen && (
+                    <SmsPurchaseModal
+                      smsCredits={smsCredits}
+                      setSmsCredits={setSmsCredits}
+                      onClose={() => setIsSmsPurchaseModalOpen(false)}
+                      addLog={addLog}
                     />
                   )}
 

@@ -1,4 +1,4 @@
-import { useState, useRef, useEffect } from 'react';
+import React, { useState, useRef, useEffect } from 'react';
 import { ShieldCheck, BookOpen, Settings, CheckCircle, HelpCircle, XCircle, Users, Search, Plus, Trash2, Camera, Mic, Volume2, Share2, Copy, Check, Edit2 } from 'lucide-react';
 import { EmergencyType, Contact, GeneralSettings, RecentAlert, FileItem } from '../types';
 
@@ -22,6 +22,9 @@ interface EmergencySubPageProps {
   onGenerateLiveShare?: () => void;
   onAddFileToMemory?: (file: FileItem) => void;
   onUpdateContacts?: (contacts: Contact[]) => void;
+  smsCredits: number;
+  setSmsCredits: React.Dispatch<React.SetStateAction<number>>;
+  onOpenSmsPurchase?: () => void;
 }
 
 export default function EmergencySubPage({
@@ -44,6 +47,9 @@ export default function EmergencySubPage({
   onGenerateLiveShare,
   onAddFileToMemory,
   onUpdateContacts,
+  smsCredits,
+  setSmsCredits,
+  onOpenSmsPurchase,
 }: EmergencySubPageProps) {
   // Local states for sub-page custom variables, overrides global settings if specified
   const [predefinedText, setPredefinedText] = useState(
@@ -393,6 +399,15 @@ export default function EmergencySubPage({
     setIsAlerting(true);
     addLog('alert', `Initializing ${title} Protocol ...`);
     handleStartRecording();
+
+    // Deduct SMS credit on trigger!
+    if (smsCredits > 0) {
+      const newBalance = smsCredits - 1;
+      setSmsCredits(newBalance);
+      addLog('success', `📡 [Failsafe Carrier SMS] Used 1 Non-Expiring SMS credit. Current balance: ${newBalance} credits.`);
+    } else {
+      addLog('warning', `⚠️ [SMS Failsafe Alert] Zero non-expiring SMS credits remaining! Falling back to standard cellular SMS, which will fail if SIM card balance is depleted.`);
+    }
 
     if (onAddRecentAlert) {
       onAddRecentAlert({
@@ -764,6 +779,33 @@ export default function EmergencySubPage({
 
       {activeTab === 'content' && (
         <div className="flex-1 overflow-y-auto space-y-4">
+          {/* 💬 Interactive SMS credit failsafe warning */}
+          <div className={`p-3 rounded-xl border text-left space-y-2 transition-all ${
+            smsCredits <= 3 
+              ? 'bg-rose-950/20 border-rose-500/35 animate-pulse' 
+              : 'bg-slate-950/80 border-slate-800'
+          }`}>
+            <div className="flex justify-between items-center">
+              <span className="text-[7.5px] font-mono font-bold tracking-widest text-teal-400 uppercase">OFFLINE DISPATCH STATUS</span>
+              <span className={`px-1.5 py-0.5 rounded text-[8px] font-mono font-black ${
+                smsCredits <= 3 ? 'bg-rose-900 text-white' : 'bg-teal-950 text-teal-400'
+              }`}>
+                {smsCredits} SMS Credits
+              </span>
+            </div>
+            <p className="text-[8.5px] text-zinc-300 leading-normal">
+              WhatsApp/Email require mobile data. Buy non-expiring SMS credits to guarantee emergency signals transmit even if cellular credit is empty!
+            </p>
+            {onOpenSmsPurchase && (
+              <button
+                onClick={onOpenSmsPurchase}
+                className="text-[8px] font-black text-teal-400 hover:text-teal-300 underline uppercase tracking-wider block mt-1"
+              >
+                ⚡ Top Up non-expiring SMS credits &rarr;
+              </button>
+            )}
+          </div>
+
           {/* Preset Editable Box */}
           <div className="bg-slate-950/80 border border-slate-800 p-3.5 rounded-xl space-y-2">
             <label className="text-xs font-bold text-slate-400 block tracking-wider uppercase">Predefined Text Message</label>
