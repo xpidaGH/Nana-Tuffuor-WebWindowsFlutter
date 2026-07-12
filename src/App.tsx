@@ -5,7 +5,7 @@ import {
   HelpCircle, VolumeX, RefreshCw, XCircle, Users, Check, ExternalLink, ShieldCheck, Camera, HelpCircle as HelpIcon,
   Phone, PhoneOff, User, Music, Clock, Calendar, MicOff, Volume2, BarChart2, Activity, Plus, Trash2, Edit2, Search,
   MoreVertical, Zap, Download, Upload, Pin, PinOff, Mail, History, QrCode, FileJson, Copy, Printer, RotateCw, Eye, EyeOff, Maximize2,
-  Tv, Play, Pause, Sun, Moon, Laptop
+  Tv, Play, Pause, Sun, Moon, Laptop, Youtube, Video
 } from 'lucide-react';
 import { useTheme } from './context/ThemeContext.tsx';
 import {
@@ -35,6 +35,7 @@ import ReceiveEmergenciesSubPage from './components/ReceiveEmergenciesSubPage';
 import SmsPurchaseModal from './components/SmsPurchaseModal';
 import DeveloperConsole from './components/DeveloperConsole';
 import UserGuideModal from './components/UserGuideModal';
+import { YoutubeSimulator } from './components/YoutubeSimulator';
 import {
   EMERGENCY_PALETTES,
   DEFAULT_CONTACTS,
@@ -1346,6 +1347,163 @@ export default function App() {
     } catch (error) {
       console.error("PDF generation error: ", error);
       addLog('warning', "⚠️ Could not generate PDF. Please try again or print to PDF.");
+    }
+  };
+
+  const handleDownloadMultipleQRsPDF = async (contactsToExport: Contact[], filename = 'Emergency_QR_Codes.pdf') => {
+    if (contactsToExport.length === 0) {
+      addLog('warning', "⚠️ No contacts selected to generate PDF.");
+      return;
+    }
+
+    try {
+      addLog('info', `⏳ Packaging ${contactsToExport.length} emergency contact card(s) into a multi-page PDF document...`);
+
+      const doc = new jsPDF({
+        orientation: 'portrait',
+        unit: 'mm',
+        format: 'a4' // 210mm x 297mm
+      });
+
+      for (let i = 0; i < contactsToExport.length; i++) {
+        const contact = contactsToExport[i];
+        if (i > 0) {
+          doc.addPage();
+        }
+
+        // Generate/Fetch QR Code Data URL for this contact
+        let qrDataUrl = '';
+        const vcardText = `BEGIN:VCARD\nVERSION:3.0\nFN:${contact.name}\nTEL:${contact.phone || ''}\nEMAIL:${contact.email || ''}\nEND:VCARD`;
+        
+        const qrUrl = `https://api.qrserver.com/v1/create-qr-code/?size=300x300&color=${qrFgColor}&bgcolor=${qrBgColor}&data=${encodeURIComponent(vcardText)}`;
+        
+        try {
+          const response = await fetch(qrUrl);
+          const blob = await response.blob();
+          qrDataUrl = await new Promise<string>((resolve, reject) => {
+            const reader = new FileReader();
+            reader.onloadend = () => resolve(reader.result as string);
+            reader.onerror = reject;
+            reader.readAsDataURL(blob);
+          });
+        } catch (fetchErr) {
+          console.error("Failed to fetch QR code for " + contact.name, fetchErr);
+          continue;
+        }
+
+        const cardWidth = 130;
+        const cardHeight = 190;
+        const startX = (210 - cardWidth) / 2;
+        const startY = (297 - cardHeight) / 2;
+
+        // Page background
+        doc.setFillColor(15, 23, 42); // slate-900
+        doc.rect(0, 0, 210, 297, 'F');
+
+        // Card container background (Slate-950/Black look)
+        doc.setFillColor(2, 6, 23); // slate-950
+        doc.setDrawColor(245, 158, 11); // Amber-500
+        doc.setLineWidth(0.8);
+        
+        // Draw rounded card container
+        doc.roundedRect(startX, startY, cardWidth, cardHeight, 8, 8, 'FD');
+
+        // Decorative top bar accent
+        doc.setFillColor(245, 158, 11); // Amber-500
+        doc.rect(startX + 10, startY + 12, cardWidth - 20, 2, 'F');
+
+        // Badge: EMERGENCY RESPONDER INFO
+        doc.setFillColor(30, 41, 59); // slate-800
+        doc.roundedRect(startX + (cardWidth - 56) / 2, startY + 18, 56, 8, 2, 2, 'F');
+        
+        doc.setTextColor(245, 158, 11); // Amber-500
+        doc.setFont('Helvetica', 'bold');
+        doc.setFontSize(8);
+        doc.text('EMERGENCY RESPONDER INFO', startX + cardWidth / 2, startY + 23, { align: 'center' });
+
+        // Title: Contact Name
+        doc.setTextColor(255, 255, 255); // White
+        doc.setFont('Helvetica', 'bold');
+        
+        let nameFontSize = 18;
+        if (contact.name.length > 20) nameFontSize = 14;
+        if (contact.name.length > 28) nameFontSize = 11;
+        doc.setFontSize(nameFontSize);
+        doc.text(contact.name.toUpperCase(), startX + cardWidth / 2, startY + 38, { align: 'center' });
+
+        // Subtitle: Secure Device QR Link
+        doc.setTextColor(148, 163, 184); // slate-400
+        doc.setFont('Courier', 'bold');
+        doc.setFontSize(8);
+        doc.text('SECURE DISPATCH DATA PORT', startX + cardWidth / 2, startY + 45, { align: 'center' });
+
+        // Details block: Phone / Email
+        doc.setTextColor(226, 232, 240); // slate-200
+        doc.setFont('Helvetica', 'normal');
+        doc.setFontSize(9.5);
+        
+        const phoneText = contact.phone ? `PHONE: ${contact.phone}` : 'PHONE: N/A';
+        const emailText = contact.email ? `EMAIL: ${contact.email.toUpperCase()}` : 'EMAIL: N/A';
+        
+        doc.text(phoneText, startX + cardWidth / 2, startY + 56, { align: 'center' });
+        doc.text(emailText, startX + cardWidth / 2, startY + 62, { align: 'center' });
+
+        // Border or background for the QR Code inside the card
+        const qrSize = 65;
+        const qrX = startX + (cardWidth - qrSize) / 2;
+        const qrY = startY + 75;
+
+        doc.setFillColor(15, 23, 42); // slate-900 background for QR
+        doc.setDrawColor(30, 41, 59); // slate-800
+        doc.setLineWidth(0.5);
+        doc.roundedRect(qrX - 5, qrY - 5, qrSize + 10, qrSize + 10, 4, 4, 'FD');
+
+        // Draw QR Code Image
+        doc.addImage(qrDataUrl, 'PNG', qrX, qrY, qrSize, qrSize);
+
+        // Accent Corners for the QR in PDF
+        doc.setDrawColor(20, 184, 166); // Teal-500
+        doc.setLineWidth(0.6);
+        const padding = 3;
+        const cL = 4; // corner length
+        // top-left
+        doc.line(qrX - padding, qrY - padding, qrX - padding + cL, qrY - padding);
+        doc.line(qrX - padding, qrY - padding, qrX - padding, qrY - padding + cL);
+        // top-right
+        doc.line(qrX + qrSize + padding, qrY - padding, qrX + qrSize + padding - cL, qrY - padding);
+        doc.line(qrX + qrSize + padding, qrY - padding, qrX + qrSize + padding, qrY - padding + cL);
+        // bottom-left
+        doc.line(qrX - padding, qrY + qrSize + padding, qrX - padding + cL, qrY + qrSize + padding);
+        doc.line(qrX - padding, qrY + qrSize + padding, qrX - padding, qrY + qrSize + padding - cL);
+        // bottom-right
+        doc.line(qrX + qrSize + padding, qrY + qrSize + padding, qrX + qrSize + padding - cL, qrY + qrSize + padding);
+        doc.line(qrX + qrSize + padding, qrY + qrSize + padding, qrX + qrSize + padding, qrY + qrSize + padding - cL);
+
+        // Footer disclaimer / scanner instruction
+        doc.setTextColor(148, 163, 184); // slate-400
+        doc.setFont('Helvetica', 'bold');
+        doc.setFontSize(7.5);
+        doc.text('SCAN WITH SMARTPHONE CAMERA TO SAVE CONTACT', startX + cardWidth / 2, startY + 158, { align: 'center' });
+
+        doc.setTextColor(100, 116, 139); // slate-500
+        doc.setFont('Helvetica', 'oblique');
+        doc.setFontSize(7);
+        doc.text('This QR Card encodes safe vCard metadata compiled by Nana SOS.', startX + cardWidth / 2, startY + 165, { align: 'center' });
+        doc.text('Keep this printed or digital PDF handy for emergency backup.', startX + cardWidth / 2, startY + 170, { align: 'center' });
+
+        // Watermark
+        doc.setTextColor(245, 158, 11); // Amber-500
+        doc.setFont('Courier', 'bold');
+        doc.setFontSize(7.5);
+        doc.text('★ NANA SOS SECURE NETWORK ★', startX + cardWidth / 2, startY + 180, { align: 'center' });
+      }
+
+      // Trigger download
+      doc.save(filename);
+      addLog('success', `📄 Downloaded ${contactsToExport.length}-page PDF document: "${filename}"`);
+    } catch (error) {
+      console.error("Bulk PDF generation error: ", error);
+      addLog('warning', "⚠️ Could not generate multi-page PDF. Please try again.");
     }
   };
 
@@ -3407,6 +3565,16 @@ export default function App() {
                             <HelpIcon className="w-3.5 h-3.5" />
                           </button>
                           <button
+                            onClick={() => {
+                              setCurrentScreen(ScreenType.YOUTUBE_GUIDE);
+                              addLog('info', 'Opened Interactive YouTube Video Guide Production & Simulator Studio.');
+                            }}
+                            className="bg-theme-panel p-1 rounded-md text-red-500 hover:text-red-400 border border-theme-border flex items-center justify-center gap-1.5"
+                            title="Interactive Video Guide & YouTube Simulator Studio"
+                          >
+                            <Youtube className="w-3.5 h-3.5 text-red-500" />
+                          </button>
+                          <button
                             onClick={() => setCurrentScreen(ScreenType.SETTINGS)}
                             className="bg-theme-panel p-1 rounded-md text-theme-muted hover:text-theme-text border border-theme-border"
                             title="General Configurations"
@@ -4238,6 +4406,15 @@ export default function App() {
                                 </span>
                               </div>
                               <div className="flex gap-1.5 items-center shrink-0">
+                                <button
+                                  type="button"
+                                  onClick={() => handleDownloadMultipleQRsPDF(contacts, 'All_Emergency_QR_Cards.pdf')}
+                                  className="bg-slate-900 hover:bg-slate-850 text-slate-300 hover:text-white border border-slate-800 font-extrabold text-[8.5px] py-1 px-2 rounded-lg flex items-center gap-1 uppercase select-none transition-colors active:scale-95 cursor-pointer"
+                                  title="Download all registered emergency contacts' QR codes as a single multi-page PDF document."
+                                >
+                                  <Download className="w-3 h-3 text-emerald-500" />
+                                  <span>Download All QRs</span>
+                                </button>
                                 <button
                                   type="button"
                                   onClick={handleExportContactsCSV}
@@ -5106,6 +5283,21 @@ export default function App() {
                                 >
                                   <FileJson className="w-2.5 h-2.5 text-emerald-400 shrink-0" />
                                   <span>Export JSON</span>
+                                </button>
+
+                                {/* Bulk QR PDF Download Action */}
+                                <button
+                                  type="button"
+                                  onClick={() => {
+                                    const selectedContacts = contacts.filter(c => selectedContactIds.includes(c.id));
+                                    handleDownloadMultipleQRsPDF(selectedContacts, `Selected_Emergency_QR_Cards.pdf`);
+                                    setSelectedContactIds([]);
+                                  }}
+                                  className="flex-1 min-w-[55px] bg-teal-950/85 hover:bg-teal-900 border border-teal-900/60 text-teal-200 hover:text-white font-extrabold text-[7.5px] py-1 px-1.5 rounded flex items-center justify-center gap-1 transition-colors cursor-pointer select-none"
+                                  title="Download selected contacts' QR codes as a single multi-page PDF document."
+                                >
+                                  <QrCode className="w-2.5 h-2.5 text-teal-400 shrink-0" />
+                                  <span>Download QRs</span>
                                 </button>
 
                                 {/* 3. Bulk Delete Action */}
@@ -6140,6 +6332,10 @@ export default function App() {
                       smsCredits={smsCredits}
                       setSmsCredits={setSmsCredits}
                       onOpenSmsPurchase={() => setIsSmsPurchaseModalOpen(true)}
+                      onChangeEmergency={(newType) => {
+                        setSelectedEmergency(newType);
+                        addLog('info', `Switched active emergency route console to: "${newType}"`);
+                      }}
                       onAddFileToMemory={(newFile) => {
                         setFolders((prev) => {
                           return prev.map((fld) => {
@@ -6195,6 +6391,14 @@ export default function App() {
                       recentAlerts={recentAlerts}
                       onClearHistory={handleClearHistory}
                       isUserInDistress={!!selectedEmergency || settings.panicMode}
+                    />
+                  )}
+
+                  {currentScreen === ScreenType.YOUTUBE_GUIDE && (
+                    <YoutubeSimulator
+                      onClose={() => setCurrentScreen(ScreenType.HOME)}
+                      lang={language}
+                      addLog={addLog}
                     />
                   )}
 
@@ -8581,6 +8785,22 @@ export default function App() {
                             <Download className="w-2.5 h-2.5 text-slate-950 shrink-0" />
                             <span>Save as PDF</span>
                           </button>
+
+                          {/* Save Selected as PDF Button */}
+                          {selectedContactIds.length > 0 && (
+                            <button
+                              type="button"
+                              onClick={() => {
+                                const selectedContacts = contacts.filter(c => selectedContactIds.includes(c.id));
+                                handleDownloadMultipleQRsPDF(selectedContacts, `Selected_Emergency_QR_Cards.pdf`);
+                              }}
+                              className="w-full bg-slate-950 hover:bg-slate-900 text-teal-400 hover:text-white border border-teal-550/40 font-extrabold text-[8px] py-1.5 rounded-lg uppercase tracking-wide cursor-pointer text-center transition-all flex items-center justify-center gap-1.5 shadow-md active:scale-95"
+                              title={`Export all ${selectedContactIds.length} selected contacts as a single multi-page PDF.`}
+                            >
+                              <Download className="w-2.5 h-2.5 text-teal-400 shrink-0" />
+                              <span>Save Selected as PDF ({selectedContactIds.length})</span>
+                            </button>
+                          )}
 
                           {/* Share via Email Button */}
                           <button

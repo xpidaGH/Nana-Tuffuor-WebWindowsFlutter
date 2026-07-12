@@ -80,6 +80,7 @@ export enum ScreenType {
   RED_ALERT_SUB = 'RED_ALERT_SUB', // Red Alert, Anxious Trips
   RECEIVE_EMERGENCIES = 'RECEIVE_EMERGENCIES',
   SETTINGS = 'SETTINGS',
+  YOUTUBE_GUIDE = 'YOUTUBE_GUIDE',
 }
 
 export enum EmergencyType {
