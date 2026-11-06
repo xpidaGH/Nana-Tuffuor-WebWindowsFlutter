@@ -5,7 +5,7 @@ import {
   HelpCircle, VolumeX, RefreshCw, XCircle, Users, Check, ExternalLink, ShieldCheck, Camera, HelpCircle as HelpIcon,
   Phone, PhoneOff, User, Music, Clock, Calendar, MicOff, Volume2, BarChart2, Activity, Plus, Trash2, Edit2, Search,
   MoreVertical, Zap, Download, Upload, Pin, PinOff, Mail, History, QrCode, FileJson, Copy, Printer, RotateCw, Eye, EyeOff, Maximize2,
-  Tv, Play, Pause, Sun, Moon, Laptop, Youtube, Video
+  Tv, Play, Pause, Sun, Moon, Laptop, Youtube, Video, Palette
 } from 'lucide-react';
 import { useTheme } from './context/ThemeContext.tsx';
 import {
@@ -35,7 +35,11 @@ import ReceiveEmergenciesSubPage from './components/ReceiveEmergenciesSubPage';
 import SmsPurchaseModal from './components/SmsPurchaseModal';
 import DeveloperConsole from './components/DeveloperConsole';
 import UserGuideModal from './components/UserGuideModal';
+import ThemeSettingsModal, { UIThemeId, applyUITheme, UI_THEME_STORAGE_KEY } from './components/ThemeSettingsModal';
 import { YoutubeSimulator } from './components/YoutubeSimulator';
+import kbtDesktopIcon from './assets/images/kbt_desktop_app_icon_1793930844134.jpg';
+import kbtMobileLogo from './assets/images/kbt_mobile_brand_logo_1793930844336.jpg';
+import kbtWebHeaderLogo from './assets/images/kbt_web_header_logo_1793930844710.jpg';
 import {
   EMERGENCY_PALETTES,
   DEFAULT_CONTACTS,
@@ -349,6 +353,22 @@ export default function App() {
   const [isPriorityDropdownOpen, setIsPriorityDropdownOpen] = useState(false);
   const [selectedContactIds, setSelectedContactIds] = useState<string[]>([]);
   const [isBulkAssignModalOpen, setIsBulkAssignModalOpen] = useState(false);
+  const [isThemeModalOpen, setIsThemeModalOpen] = useState(false);
+  const [uiTheme, setUiTheme] = useState<UIThemeId>(() => {
+    try {
+      const saved = localStorage.getItem(UI_THEME_STORAGE_KEY) as UIThemeId | null;
+      if (saved && ['editorial', 'technical', 'warm', 'elegant-dark', 'vibrant'].includes(saved)) {
+        return saved;
+      }
+    } catch {
+      // ignore storage errors
+    }
+    return 'elegant-dark';
+  });
+
+  useEffect(() => {
+    applyUITheme(uiTheme);
+  }, [uiTheme]);
 
   const getPrintBorderStyles = (borderEnabled: boolean, borderWidth: 'thin' | 'medium' | 'thick', preset: 'none' | 'minimalist' | 'rounded' | 'shadowed' | 'dotted' | 'double' | 'grooved' | 'thin' | 'solid' | 'dashed' | 'pulsing' = 'minimalist') => {
     const marginStyle = `margin: ${qrPrintMargin}px;`;
@@ -2740,7 +2760,14 @@ export default function App() {
   };
 
   return (
-    <div className="min-h-screen bg-slate-950 text-slate-100 flex flex-col font-sans overflow-x-hidden antialiased">
+    <div
+      className="min-h-screen flex flex-col overflow-x-hidden antialiased transition-colors duration-200"
+      style={{
+        backgroundColor: 'var(--bg-app)',
+        color: 'var(--text-main)',
+        fontFamily: 'var(--font-sans)',
+      }}
+    >
       
       {/* Dynamic Splash Screen for prior version uninstallation check */}
       {!hasCompletedPrevCheck && (
@@ -2883,24 +2910,50 @@ export default function App() {
         <div className="flex-1 flex flex-col overflow-hidden">
           
           {/* Action Bar Header */}
-          <header className="h-16 bg-red-700 flex items-center justify-between px-6 shadow-lg border-b border-red-800 shrink-0 select-none">
-            <div className="flex items-center space-x-4">
-              <div className="bg-white p-2 rounded-lg">
-                <ShieldAlert className="w-6 h-6 text-red-700 stroke-[2.5]" />
+          <header
+            className="h-16 flex items-center justify-between px-6 shadow-lg border-b shrink-0 select-none transition-colors"
+            style={{
+              backgroundColor: 'var(--theme-accent)',
+              borderColor: 'var(--theme-card-border)',
+              color: 'var(--theme-accent-text)',
+            }}
+          >
+            <div className="flex items-center space-x-3.5">
+              <div className="w-10 h-10 bg-gradient-to-br from-zinc-900 to-black p-1.5 mask-squircle flex items-center justify-center border border-yellow-400/30 shadow-md shrink-0">
+                <img
+                  src={kbtWebHeaderLogo}
+                  alt="KBT Web Header Brand Logo"
+                  referrerPolicy="no-referrer"
+                  className="w-full h-full object-contain filter drop-shadow-[0_0_6px_rgba(163,230,53,0.5)]"
+                />
               </div>
-              <h1 className="text-2xl font-black tracking-tighter uppercase font-display text-white">Nana_SOS</h1>
+              <h1
+                className="text-2xl font-black tracking-tighter uppercase whitespace-nowrap"
+                style={{ fontFamily: 'var(--font-display)' }}
+              >
+                Nana_SOS
+              </h1>
             </div>
-            <div className="flex items-center space-x-6">
-              <div className="hidden md:flex flex-col items-end mr-4 border-r border-red-500 pr-4 font-mono">
+            <div className="flex items-center space-x-4">
+              <div className="hidden md:flex flex-col items-end mr-2 border-r border-current/25 pr-4 font-mono">
                 <span className="text-[10px] uppercase opacity-80 font-black">Device ID</span>
                 <span className="font-mono text-sm font-bold">{deviceId}</span>
               </div>
+              <button
+                type="button"
+                onClick={() => setIsThemeModalOpen(true)}
+                className="flex items-center gap-2 px-3.5 py-2 rounded-lg bg-black/20 hover:bg-black/30 text-xs font-bold transition-colors whitespace-nowrap shrink-0 cursor-pointer"
+                title="Customize UI Theme"
+              >
+                <Palette className="w-4 h-4 shrink-0" />
+                <span>Theme Settings</span>
+              </button>
               <button
                 onClick={() => {
                   addLog('info', 'Opened support info.');
                   alert(`NANA SOS CONSOLE PANEL\n\nActive Model: ${deviceMode}\nSIM Number: ${simNumber}\nBattery: ${batteryPower}%\nEmail: ${settings.userEmail}`);
                 }}
-                className="hover:bg-red-800 p-2 rounded-full transition-colors text-white"
+                className="hover:bg-black/20 p-2 rounded-full transition-colors cursor-pointer"
                 title="System Info"
               >
                 <Info className="w-6 h-6" />
@@ -2910,7 +2963,7 @@ export default function App() {
                   setCurrentScreen(ScreenType.SETTINGS);
                   addLog('info', 'Fired setup protocol screen via global action bar.');
                 }}
-                className="hover:bg-red-800 p-2 rounded-full transition-colors text-white"
+                className="hover:bg-black/20 p-2 rounded-full transition-colors cursor-pointer"
                 title="Protocol Setup"
               >
                 <Settings className="w-6 h-6" />
@@ -3158,6 +3211,30 @@ export default function App() {
                     : 'max-w-[420px] aspect-[9/19] border-[14px] border-slate-875 rounded-[46px]'
                 } ${isVibrating ? 'translate-x-[1px] translate-y-[1.5px] rotate-[0.15deg] shadow-red-950/20 shadow-2xl scale-[1.002]' : 'translate-x-0 translate-y-0 rotate-0'}`}>
                   
+                  {/* Desktop Window Title Bar (Windows / macOS) */}
+                  {deviceMode === DeviceMode.WINDOWS && (
+                    <div className="h-7 bg-slate-950 border-b border-slate-800 px-3 flex items-center justify-between z-50 select-none">
+                      <div className="flex items-center gap-2">
+                        <div className="w-4 h-4 bg-gradient-to-br from-zinc-900 to-black p-0.5 mask-squircle flex items-center justify-center border border-yellow-400/30">
+                          <img
+                            src={kbtDesktopIcon}
+                            alt="KBT Desktop App Icon"
+                            referrerPolicy="no-referrer"
+                            className="w-full h-full object-contain"
+                          />
+                        </div>
+                        <span className="text-[10px] font-bold text-slate-300 tracking-wide">
+                          Nana SOS — Desktop Console
+                        </span>
+                      </div>
+                      <div className="flex items-center gap-1.5">
+                        <span className="w-2.5 h-2.5 rounded-full bg-amber-500/80 inline-block" />
+                        <span className="w-2.5 h-2.5 rounded-full bg-emerald-500/80 inline-block" />
+                        <span className="w-2.5 h-2.5 rounded-full bg-rose-500/80 inline-block" />
+                      </div>
+                    </div>
+                  )}
+
                   {/* Smartphone Front Speaker Ear Piece and Camera notch */}
                   {deviceMode !== DeviceMode.WINDOWS && (
                     <div className="absolute top-0 left-1/2 transform -translate-x-1/2 w-40 h-6 bg-slate-875 rounded-b-[20px] z-50 flex items-center justify-center gap-2">
@@ -3486,9 +3563,17 @@ export default function App() {
                   </div>
                 )}
                 
-                {/* Language Selector Header Block on Device Screen */}
+                {/* Mobile App Bar & Language Selector Header Block on Device Screen */}
                 <div className="bg-slate-950 px-4 py-1.5 flex items-center justify-between border-b border-slate-850">
-                  <div className="flex items-center gap-1">
+                  <div className="flex items-center gap-2">
+                    <div className="w-5 h-5 bg-gradient-to-br from-zinc-900 to-black p-0.5 mask-squircle flex items-center justify-center border border-yellow-400/30 shrink-0">
+                      <img
+                        src={kbtMobileLogo}
+                        alt="KBT Mobile App Brand Logo"
+                        referrerPolicy="no-referrer"
+                        className="w-full h-full object-contain filter drop-shadow-[0_0_4px_rgba(163,230,53,0.5)]"
+                      />
+                    </div>
                     <Languages className="w-3.5 h-3.5 text-amber-500" />
                     <select
                       value={language}
@@ -3505,7 +3590,7 @@ export default function App() {
                       ))}
                     </select>
                   </div>
-                  <span className="text-[9px] font-bold text-slate-500 uppercase tracking-widest bg-slate-900 border border-slate-850 px-1.5 py-0.5 rounded">Nana SOS v4.4</span>
+                  <span className="text-[9px] font-bold text-slate-500 uppercase tracking-widest bg-slate-900 border border-slate-850 px-1.5 py-0.5 rounded">Nana SOS</span>
                 </div>
 
                 {/* AI Generated Walkthrough Header Link/Controller inside the device interface */}
@@ -5188,6 +5273,37 @@ export default function App() {
                                 );
                               });
                             })()}
+                          </div>
+
+                          {/* Download Selected as PDF Button below the contact grid */}
+                          <div className="pt-1">
+                            <button
+                              type="button"
+                              onClick={() => {
+                                if (selectedContactIds.length === 0) {
+                                  addLog('warning', '⚠️ Select one or more contacts in the grid above to download their QR codes as a PDF.');
+                                  return;
+                                }
+                                const selectedContacts = contacts.filter(c => selectedContactIds.includes(c.id));
+                                handleDownloadMultipleQRsPDF(selectedContacts, 'Selected_Emergency_QR_Cards.pdf');
+                              }}
+                              className={`w-full py-2 px-3 rounded-lg border font-extrabold text-[9.5px] uppercase tracking-wider flex items-center justify-center gap-2 transition-all cursor-pointer select-none ${
+                                selectedContactIds.length > 0
+                                  ? 'bg-teal-900/90 hover:bg-teal-800 border-teal-500/60 text-teal-100 shadow-md active:scale-[0.99]'
+                                  : 'bg-slate-900/80 hover:bg-slate-800 border-slate-800 text-slate-400'
+                              }`}
+                              title={
+                                selectedContactIds.length > 0
+                                  ? `Download ${selectedContactIds.length} selected contact QR code(s) as a single multi-page PDF`
+                                  : 'Select contacts in the grid above to export their QR codes as a multi-page PDF'
+                              }
+                            >
+                              <Download className="w-3.5 h-3.5 text-teal-400 shrink-0" />
+                              <span>
+                                Download Selected as PDF
+                                {selectedContactIds.length > 0 ? ` (${selectedContactIds.length})` : ''}
+                              </span>
+                            </button>
                           </div>
 
                           {/* Dynamic Bulk Actions Toolbar */}
@@ -9456,6 +9572,18 @@ Nana SOS Rescue Suite`;
   <UserGuideModal
     isOpen={isUserGuideOpen}
     onClose={() => setIsUserGuideOpen(false)}
+  />
+
+  <ThemeSettingsModal
+    isOpen={isThemeModalOpen}
+    currentTheme={uiTheme}
+    onSelectTheme={(themeId) => {
+      setUiTheme(themeId);
+      applyUITheme(themeId);
+      setIsThemeModalOpen(false);
+      addLog('success', `🎨 UI Theme updated to: ${themeId}`);
+    }}
+    onClose={() => setIsThemeModalOpen(false)}
   />
 
 </div>

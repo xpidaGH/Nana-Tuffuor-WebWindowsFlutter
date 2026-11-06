@@ -1,5 +1,6 @@
 @import url('https://fonts.googleapis.com/css2?family=Inter:wght@300;400;500;600;700;800;900&family=Space+Grotesk:wght@400;500;600;700&family=JetBrains+Mono:wght@400;500;600;700&display=swap');
 @import "tailwindcss";
+@custom-variant dark (&:where(.dark, .dark *));
 
 :root {
   --bg-app: #f8fafc;
@@ -8,6 +9,13 @@
   --theme-card-border: #e2e8f0;
   --theme-panel-bg: #f1f5f9;
   --theme-text-muted: #475569;
+  --theme-accent: #dc2626;
+  --theme-accent-text: #ffffff;
+  --theme-radius-card: 0.75rem;
+  --theme-radius-btn: 0.5rem;
+  --font-sans: "Plus Jakarta Sans", "Inter", ui-sans-serif, system-ui, -apple-system, sans-serif;
+  --font-display: "Space Grotesk", "Plus Jakarta Sans", sans-serif;
+  --font-mono: "JetBrains Mono", ui-monospace, SFMono-Regular, monospace;
 }
 
 :root.dark {
@@ -17,11 +25,93 @@
   --theme-card-border: #1e293b;
   --theme-panel-bg: #090f1e;
   --theme-text-muted: #94a3b8;
+  --theme-accent: #f59e0b;
+  --theme-accent-text: #020617;
+}
+
+/* 1. Editorial & Refined */
+:root[data-theme="editorial"] {
+  --bg-app: #faf9f6;
+  --text-main: #18181b;
+  --theme-card-bg: #ffffff;
+  --theme-card-border: #e4e4e7;
+  --theme-panel-bg: #f4f4f5;
+  --theme-text-muted: #52525b;
+  --theme-accent: #9f1239;
+  --theme-accent-text: #ffffff;
+  --theme-radius-card: 0.375rem;
+  --theme-radius-btn: 0.25rem;
+  --font-sans: "Lora", Georgia, Cambria, serif;
+  --font-display: "Playfair Display", Georgia, serif;
+}
+
+/* 2. Technical & Systematic */
+:root[data-theme="technical"] {
+  --bg-app: #f1f5f9;
+  --text-main: #0f172a;
+  --theme-card-bg: #ffffff;
+  --theme-card-border: #94a3b8;
+  --theme-panel-bg: #e2e8f0;
+  --theme-text-muted: #334155;
+  --theme-accent: #0284c7;
+  --theme-accent-text: #ffffff;
+  --theme-radius-card: 0.125rem;
+  --theme-radius-btn: 0.125rem;
+  --font-sans: "JetBrains Mono", ui-monospace, monospace;
+  --font-display: "JetBrains Mono", ui-monospace, monospace;
+}
+
+/* 3. Warm & Approachable */
+:root[data-theme="warm"] {
+  --bg-app: #fffbf5;
+  --text-main: #292524;
+  --theme-card-bg: #fef3c7;
+  --theme-card-border: #fde68a;
+  --theme-panel-bg: #ffedd5;
+  --theme-text-muted: #78716c;
+  --theme-accent: #d97706;
+  --theme-accent-text: #ffffff;
+  --theme-radius-card: 1.25rem;
+  --theme-radius-btn: 9999px;
+  --font-sans: "Plus Jakarta Sans", ui-sans-serif, system-ui, sans-serif;
+  --font-display: "Plus Jakarta Sans", ui-sans-serif, system-ui, sans-serif;
+}
+
+/* 4. Elegant Dark */
+:root[data-theme="elegant-dark"] {
+  --bg-app: #090d16;
+  --text-main: #f8fafc;
+  --theme-card-bg: #111827;
+  --theme-card-border: #1f2937;
+  --theme-panel-bg: #0f172a;
+  --theme-text-muted: #94a3b8;
+  --theme-accent: #f59e0b;
+  --theme-accent-text: #090d16;
+  --theme-radius-card: 0.75rem;
+  --theme-radius-btn: 0.5rem;
+  --font-sans: "Plus Jakarta Sans", ui-sans-serif, system-ui, sans-serif;
+  --font-display: "Space Grotesk", sans-serif;
+}
+
+/* 5. Vibrant Palette */
+:root[data-theme="vibrant"] {
+  --bg-app: #0f0720;
+  --text-main: #fdf4ff;
+  --theme-card-bg: #1b1035;
+  --theme-card-border: #4c1d95;
+  --theme-panel-bg: #140b29;
+  --theme-text-muted: #c4b5fd;
+  --theme-accent: #a3e635;
+  --theme-accent-text: #0f0720;
+  --theme-radius-card: 1rem;
+  --theme-radius-btn: 0.75rem;
+  --font-sans: "Plus Jakarta Sans", ui-sans-serif, system-ui, sans-serif;
+  --font-display: "Space Grotesk", sans-serif;
 }
 
 @theme {
-  --font-sans: "Inter", ui-sans-serif, system-ui, -apple-system, sans-serif;
-  --font-display: "Space Grotesk", sans-serif;
+  --font-sans: var(--font-sans);
+  --font-display: var(--font-display);
   --font-mono: "JetBrains Mono", ui-monospace, SFMono-Regular, monospace;
   
   --color-theme-bg: var(--bg-app);
@@ -32,11 +122,22 @@
   --color-theme-muted: var(--theme-text-muted);
 }
 
+@layer utilities {
+  .mask-squircle {
+    mask-image: url('data:image/svg+xml;utf8,<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 100 100"><path fill="black" d="M 0,50 C 0,4 4,0 50,0 C 96,0 100,4 100,50 C 100,96 96,100 50,100 C 4,100 0,96 0,50 Z"/></svg>');
+    mask-size: 100% 100%;
+    mask-repeat: no-repeat;
+    -webkit-mask-image: url('data:image/svg+xml;utf8,<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 100 100"><path fill="black" d="M 0,50 C 0,4 4,0 50,0 C 96,0 100,4 100,50 C 100,96 96,100 50,100 C 4,100 0,96 0,50 Z"/></svg>');
+    -webkit-mask-size: 100% 100%;
+    -webkit-mask-repeat: no-repeat;
+  }
+}
+
 body {
   font-family: var(--font-sans);
   background-color: var(--bg-app);
   color: var(--text-main);
-  transition: background-color 0.25s ease, color 0.25s ease;
+  transition: background-color 0.25s ease, color 0.25s ease, font-family 0.2s ease;
 }
 
 @keyframes scanLine {
